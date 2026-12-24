@@ -162,7 +162,7 @@ document.addEventListener('pointerdown', () => {
 });
 
 $('go').onclick = () => A.signInWithEmailAndPassword(auth, $('user').value.trim().toLowerCase() + DOMAIN, $('pass').value)
-  .catch(() => $('err').textContent = 'Wrong username or password.');
+  .catch(e => $('err').textContent = e.code + ' | ' + $('user').value.trim().toLowerCase() + DOMAIN);
 
 A.onAuthStateChanged(auth, user => {
   stops.forEach(stop => stop());
