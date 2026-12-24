@@ -6,6 +6,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Mohaya">
 <title>Mohaya</title>
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.json">
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
 :root{--ink:#35304f;--v:#605aa6;color-scheme:light}
@@ -27,8 +29,24 @@ nav{position:fixed;left:18px;right:18px;max-width:444px;margin:auto;bottom:calc(
 nav button{background:transparent}
 nav .plus{background:var(--v);color:#fff;font-size:28px;width:52px;height:52px}
 .edit .tile{animation:wiggle .35s infinite alternate}
+header{display:flex;gap:10px;align-items:flex-start}header h1{flex:1}
+svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.round{width:44px;padding:0;flex:none}
+.tile{position:relative;flex-direction:column;align-items:flex-start;justify-content:space-between}.tile svg{width:44px;height:44px}
+.badge{position:absolute;top:10px;right:10px;background:var(--ink);color:#fff;border-radius:10px;padding:2px 8px;font-size:12px;animation:pulse 1s infinite alternate}
+.hero{background:#ffe9a8;border-radius:26px;padding:20px;font:600 32px/1.1 'Barlow Condensed',sans-serif;text-transform:uppercase;margin-bottom:16px}
+.row .on,header .on{background:#cff3df}.row .loved{background:#ffd3e3;color:#e0485f}.loved svg{fill:currentColor}
+nav button{flex-direction:column;border-radius:26px;width:58px;height:54px;padding:0;font-size:11px}
+nav button.active{background:#ffffffd0;color:var(--v);animation:pop .4s}
+.icons{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:10px}.icons .on{background:#605aa6;color:#fff;animation:pop .3s}
+.enter>*,.enter .grid>*{animation:rise .5s both}.enter .grid>:nth-child(2n){animation-delay:.09s}
+dialog[open]{animation:rise .35s}#login h1{animation:pulse 1.4s infinite alternate}
+.fx{position:fixed;pointer-events:none;z-index:9;width:10px;height:10px;border-radius:3px}
+@keyframes rise{from{opacity:0;transform:translateY(24px) scale(.94)}}
+@keyframes pop{50%{transform:scale(1.18)}}
+@keyframes pulse{to{transform:scale(1.07)}}
 @keyframes wiggle{from{rotate:-1deg}to{rotate:1deg}}
-@media(prefers-reduced-motion:reduce){.edit .tile{animation:none}}
+@media(prefers-reduced-motion:reduce){*{animation:none!important}}
 dialog{width:min(92vw,420px);border:0;border-radius:26px;background:#fff9f1;padding:18px}
 [hidden]{display:none!important}
 </style>
@@ -41,24 +59,26 @@ dialog{width:min(92vw,420px);border:0;border-radius:26px;background:#fff9f1;padd
 <button id="go">Log in</button><p id="err"></p></section>
 <section id="app"></section>
 </main>
-<nav hidden><button id="home">Home</button><button class="plus" id="add" aria-label="Add idea">+</button><button id="mode"></button></nav>
-<dialog><textarea id="text" rows="4" dir="auto"></textarea><div class="row"><button id="paste">Paste</button><button id="save">Save</button><button id="cancel">Cancel</button></div></dialog>
+<nav id="nav" hidden></nav>
+<dialog><textarea id="text" rows="3" dir="auto"></textarea>
+<div id="linkbox"><input id="link" type="url" placeholder="Link (optional)"></div>
+<div id="icons" class="icons"></div>
+<div class="row"><button id="paste">Paste link</button><button id="save">Save</button><button id="cancel">Cancel</button></div></dialog>
 <script type="module">
 const F = 'https://www.gstatic.com/firebasejs/11.0.2/firebase-';
 const { initializeApp } = await import(F + 'app.js');
 const A = await import(F + 'auth.js');
 const S = await import(F + 'firestore.js');
 
-const DOMAIN = '@mohaya.local';
+const { DOMAIN, RESOLVER } = await import('./config.js');
 const NAMES = { moh: 'Momo', aya: 'Ayoya' };
-const RESOLVER = 'PASTE_YOUR_WORKER_URL_HERE';
 
 const app = initializeApp({ apiKey: "AIzaSyA_CTU1vnXm-oBtRAEt7v6BL5ldP_5vYko", authDomain: "mohaya.firebaseapp.com", projectId: "mohaya", appId: "1:344788818604:web:ef7ac40b8f1e659c819d09" });
 const auth = A.getAuth(app);
 const db = S.initializeFirestore(app, { localCache: S.persistentLocalCache() });
 
 const $ = id => document.getElementById(id);
-const data = { nodes: [], ideas: [] };
+const data = { nodes: [], ideas: [], comments: [] };
 const open = new Set();
 let edit = false, me = '', stops = [], timer;
 const here = () => location.hash.slice(1) || 'root';
@@ -72,18 +92,45 @@ const fail = e => alert('Could not save: ' + e.message);
 const create = (col, o) => S.addDoc(S.collection(db, col), { ...o, createdBy: me, createdAt: Date.now() }).catch(fail);
 const update = (col, id, o) => S.updateDoc(S.doc(db, col, id), o).catch(fail);
 
-function ask(value = '') {
+const ICONS = {
+  star: 'M12 3l2.7 5.8 6.3.8-4.600 4.300 1.200 6.100-5.600-3.100-5.600 3.100 1.200-6.100L3 9.600l6.300-.8z',
+  heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
+  home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', travel: 'M3 13l18-9-6 17-3-7z',
+  food: 'M5 11h14a7 7 0 0 1-14 0zM9 4v3M14 4v3', camera: 'M4 8h4l2-3h4l2 3h4v11H4zM12 10a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  gift: 'M4 11h16v9H4zM3 7h18v4H3zM12 7v13M12 7C7 7 7 2 12 7c5-5 5 0 0 0', music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  money: 'M3 6h18v12H3zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z', bag: 'M5 8h14l-1 12H6zM9 8V6a3 3 0 0 1 6 0v2',
+  bell: 'M6 16V10a6 6 0 0 1 12 0v6l2 2H4zM10 21h4', search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5',
+  trash: 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13', check: 'M5 12l5 5 9-10', plus: 'M12 5v14M5 12h14',
+  lock: 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3', pen: 'M4 20l4-1L19 8l-3-3L5 16z', chat: 'M4 5h16v11H9l-5 4z', back: 'M15 5l-7 7 7 7'
+};
+function icon(name) {
+  const t = document.createElement('template');
+  t.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[name] || ICONS.star}"/></svg>`;
+  return t.content.firstChild;
+}
+const btn = (name, label, onclick, cls = 'round') => el('button', { className: cls, ariaLabel: label, onclick }, icon(name));
+
+function ask({ title = '', url = '', pick = '' } = {}) {
   const d = document.querySelector('dialog');
-  $('text').value = value;
+  $('text').value = title; $('link').value = url;
+  $('text').placeholder = pick ? 'Category name' : 'Title or context';
+  $('linkbox').hidden = $('paste').hidden = !!pick;
+  $('icons').hidden = !pick;
+  const draw = () => $('icons').replaceChildren(...Object.keys(ICONS).slice(0, 10).map(k => btn(k, k, () => { pick = k; draw(); }, k === pick ? 'round on' : 'round')));
+  if (pick) draw();
   d.showModal();
   return new Promise(done => {
-    $('save').onclick = () => { done($('text').value.trim()); d.close(); };
-    $('cancel').onclick = () => { done(''); d.close(); };
-    d.oncancel = () => done('');
+    const end = v => { d.close(); done(v); };
+    $('save').onclick = () => {
+      const t = $('text').value.trim();
+      if (t) end({ title: t, url: $('link').value.trim(), icon: pick }); else $('text').focus();
+    };
+    $('cancel').onclick = () => end(null);
+    d.oncancel = () => done(null);
   });
 }
 $('paste').onclick = async () => {
-  try { $('text').value += await navigator.clipboard.readText(); } catch { }
+  try { const t = await navigator.clipboard.readText(); $('link').value = t.match(/https?:\/\/\S+/)?.[0] || t; } catch { }
 };
 
 function embed(link) {
@@ -107,55 +154,120 @@ async function resolve(link) {
   return link;
 }
 
-async function ideaFrom(value) {
-  const link = value.match(/https?:\/\/\S+/)?.[0] || '';
-  return { text: value.replace(link, '').trim(), url: link ? await resolve(link) : '' };
-}
+const toIdea = async v => ({ text: v.title, url: /^https?:\/\//.test(v.url) ? await resolve(v.url) : '' });
+const talk = new Set(), drafts = {};
+let query = '';
+const byTime = list => [...list].sort((a, b) => a.createdAt - b.createdAt);
+const nodeOf = id => data.nodes.find(n => n.id === id);
+const alive = id => id === 'root' || (!!nodeOf(id) && !nodeOf(id).deletedAt && alive(nodeOf(id).parentId));
+const path = id => id === 'root' || !nodeOf(id) ? 'Home' : path(nodeOf(id).parentId) + ' › ' + nodeOf(id).title;
+const liveIdeas = () => byTime(data.ideas.filter(i => !i.deletedAt && alive(i.nodeId)));
+const seen = () => Number(localStorage.getItem('seen-' + me) || 0);
+const fresh = x => x.createdBy !== me && x.createdAt > seen();
+const news = () => liveIdeas().filter(i => fresh(i) || data.comments.some(c => c.ideaId === i.id && fresh(c)));
+const inside = (child, id) => child === id || (child !== 'root' && !!nodeOf(child) && inside(nodeOf(child).parentId, id));
 
-function card(i) {
+function burst(from, colors) {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const r = from.getBoundingClientRect();
+  for (let k = 0; k < 24; k++) {
+    const p = el('i', { className: 'fx', style: `left:${r.x + 20}px;top:${r.y + 20}px;background:${colors[k % colors.length]}` });
+    document.body.append(p);
+    p.animate([{ transform: 'none' }, { transform: `translate(${(Math.random() - .5) * 220}px,${-Math.random() * 180}px) rotate(400deg)`, opacity: 0 }], { duration: 900, easing: 'ease-out' }).onfinish = () => p.remove();
+  }
+}
+const toggle = (set, id) => { set.has(id) ? set.delete(id) : set.add(id); render(); };
+
+function card(i, showPath) {
   const src = i.url && embed(i.url);
+  const notes = byTime(data.comments.filter(c => c.ideaId === i.id));
+  const loves = Object.keys(i.reactions || {});
+  const done = btn('check', 'Done', () => { if (!i.doneAt) burst(done, ['#ff8a75', '#605aa6', '#ffd45c', '#5fcf97']); update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me }); }, i.doneAt ? 'round on' : 'round');
+  const love = btn('heart', 'React', () => { if (!loves.includes(me)) burst(love, ['#ff8a75', '#ffb3c7']); update('ideas', i.id, { ['reactions.' + me]: loves.includes(me) ? S.deleteField() : true }); }, loves.includes(me) ? 'round loved' : 'round');
+  const box = el('input', { placeholder: 'Write a comment, then press return', dir: 'auto', value: drafts[i.id] || '', oninput: () => drafts[i.id] = box.value,
+    onkeydown: e => { if (e.key === 'Enter' && box.value.trim()) { create('comments', { ideaId: i.id, text: box.value.trim() }); delete drafts[i.id]; box.value = ''; } } });
   return el('div', { className: 'card' + (i.doneAt ? ' done' : ''), dir: 'auto' },
+    showPath && el('small', { textContent: path(i.nodeId) }),
     el('div', { textContent: i.text || i.url }),
     src && open.has(i.id) && el('iframe', { src, allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }),
     el('div', { className: 'row' },
-      el('small', { textContent: NAMES[i.createdBy] || i.createdBy }),
-      src && el('button', { textContent: open.has(i.id) ? 'Hide' : 'Preview', onclick: () => { open.has(i.id) ? open.delete(i.id) : open.add(i.id); render(); } }),
+      el('small', { textContent: (NAMES[i.createdBy] || i.createdBy) + (loves.length > 1 ? ' · loved by both' : '') }), done, love,
+      btn('chat', 'Comments', () => toggle(talk, i.id), 'round'), el('small', { textContent: notes.length || '' }),
+      src && el('button', { textContent: open.has(i.id) ? 'Hide' : 'Preview', onclick: () => toggle(open, i.id) }),
       i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', textContent: 'Open in app' }),
-      el('button', { textContent: i.doneAt ? '✓ Done by ' + (NAMES[i.doneBy] || '') : 'Mark done', onclick: () => update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me }) }),
-      edit && el('button', { textContent: 'Edit', onclick: async () => { const v = await ask([i.text, i.url].filter(Boolean).join('\n')); if (v) update('ideas', i.id, await ideaFrom(v)); } }),
-      edit && el('button', { textContent: 'Delete', onclick: () => confirm('Delete this idea?') && update('ideas', i.id, { deletedAt: Date.now() }) })));
+      edit && btn('pen', 'Edit', async () => { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }),
+      edit && btn('trash', 'Delete', () => confirm('Delete this idea?') && update('ideas', i.id, { deletedAt: Date.now() }))),
+    talk.has(i.id) && el('div', {}, ...notes.map(c => el('p', { dir: 'auto', textContent: (NAMES[c.createdBy] || c.createdBy) + ': ' + c.text })), box));
+}
+
+function tile(n, k) {
+  const tints = ['#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8'];
+  return el('button', { className: 'tile', dir: 'auto', style: 'background:' + tints[k % 5], onclick: () => location.hash = n.id },
+    icon(n.icon), el('span', { textContent: n.title }),
+    news().some(i => inside(i.nodeId, n.id)) && el('span', { className: 'badge', textContent: 'New' }));
+}
+
+function results() {
+  const q = query.toLowerCase(), has = t => (t || '').toLowerCase().includes(q);
+  if (!q) return [];
+  return [el('div', { className: 'grid' }, ...data.nodes.filter(n => alive(n.id) && has(n.title)).map(tile)),
+    ...liveIdeas().filter(i => has(i.text) || has(i.url) || data.comments.some(c => c.ideaId === i.id && has(c.text))).map(i => card(i, true))];
 }
 
 function render() {
-  const id = here(), node = data.nodes.find(n => n.id === id);
-  const live = list => list.filter(x => !x.deletedAt).sort((a, b) => a.createdAt - b.createdAt);
-  const tints = ['#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8'];
+  const id = here(), page = ['new', 'search', 'trash'].includes(id) ? id : '', node = !page && nodeOf(id);
+  const up = () => location.hash = !node || node.parentId === 'root' ? '' : node.parentId;
   document.body.classList.toggle('edit', edit);
-  $('mode').textContent = edit ? 'Editing ✓' : '🔒 View';
-  const tiles = live(data.nodes).filter(n => n.parentId === id).map((n, k) =>
-    el('button', { className: 'tile', textContent: n.title, dir: 'auto', style: 'background:' + tints[k % 5], onclick: () => location.hash = n.id }));
-  $('app').replaceChildren(...[
-    node && el('button', { textContent: '‹ Back', onclick: () => location.hash = node.parentId === 'root' ? '' : node.parentId }),
-    el('h1', { textContent: node ? node.title : 'Our ideas', dir: 'auto' }),
-    edit && el('div', { className: 'row' },
-      el('button', { textContent: '+ Category', onclick: async () => { const title = await ask(); if (title) create('nodes', { title, parentId: id }); } }),
-      node && el('button', { textContent: 'Rename', onclick: async () => { const title = await ask(node.title); if (title) update('nodes', id, { title }); } }),
-      node && el('button', { textContent: 'Delete', onclick: () => { if (confirm('Delete this category and everything in it?')) { update('nodes', id, { deletedAt: Date.now() }); location.hash = node.parentId === 'root' ? '' : node.parentId; } } })),
-    el('p'),
-    el('div', { className: 'grid' }, ...tiles),
-    ...live(data.ideas).filter(i => i.nodeId === id).map(card)
-  ].filter(Boolean));
+  const title = { new: 'New for you', search: 'Search', trash: 'Trash' }[page] || (node ? node.title : 'Our ideas');
+  let body = [];
+  if (page === 'new') body = news().length ? news().map(i => card(i, true)) : [el('p', { textContent: 'You are all caught up.' })];
+  else if (page === 'search') {
+    const out = el('div', {}, ...results());
+    body = [el('input', { placeholder: 'Search ideas, comments, categories', value: query, dir: 'auto', oninput: e => { query = e.target.value; out.replaceChildren(...results()); } }), out];
+  } else if (page === 'trash') {
+    body = ['nodes', 'ideas'].flatMap(col => data[col].filter(x => x.deletedAt).map(x => el('div', { className: 'card' },
+      el('div', { textContent: x.title || x.text || x.url }),
+      el('div', { className: 'row' }, edit ? el('button', { textContent: 'Restore', onclick: () => update(col, x.id, { deletedAt: null }) }) : el('small', { textContent: 'Unlock to restore' })))));
+    if (!body.length) body = [el('p', { textContent: 'The trash is empty.' })];
+  } else {
+    const count = news().length;
+    body = [
+      !node && count && el('div', { className: 'hero', textContent: count + ' new from your favorite person', onclick: () => location.hash = 'new' }),
+      node && el('p', { textContent: path(id) }),
+      edit && el('div', { className: 'row' },
+        el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: 'star' }); if (v) create('nodes', { title: v.title, icon: v.icon, parentId: id }); } }),
+        node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || 'star' }); if (v) update('nodes', id, { title: v.title, icon: v.icon }); }),
+        node && btn('trash', 'Delete category', () => { if (confirm('Delete this category and everything in it?')) { update('nodes', id, { deletedAt: Date.now() }); up(); } })),
+      el('p'),
+      el('div', { className: 'grid' }, ...byTime(data.nodes.filter(n => n.parentId === id && !n.deletedAt)).map(tile)),
+      ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))
+    ];
+  }
+  $('app').replaceChildren(el('header', {},
+    node && btn('back', 'Back', up),
+    el('h1', { textContent: title, dir: 'auto' }),
+    btn(edit ? 'pen' : 'lock', edit ? 'Editing, tap to lock' : 'View mode, tap to edit', () => { edit = !edit; render(); }, edit ? 'round on' : 'round')),
+    ...body.filter(Boolean));
+  const tab = (name, label, hash) => {
+    const active = (page || '') === hash;
+    const b = btn(name, label, () => location.hash = hash, active ? 'active' : '');
+    if (active) b.append(label);
+    return b;
+  };
+  $('nav').replaceChildren(...[tab('home', 'Home', ''), tab('bell', 'New', 'new'),
+    edit && !page && btn('plus', 'Add idea', async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); }, 'plus'),
+    tab('search', 'Search', 'search'), tab('trash', 'Trash', 'trash')].filter(Boolean));
 }
 
-$('add').onclick = async () => {
-  const nodeId = here();
-  edit = true; render();
-  const v = await ask();
-  if (v) create('ideas', { nodeId, ...await ideaFrom(v) });
+function enter() {
+  const m = document.querySelector('main');
+  m.classList.add('enter');
+  setTimeout(() => m.classList.remove('enter'), 700);
+}
+onhashchange = e => {
+  if (e.oldURL.endsWith('#new')) localStorage.setItem('seen-' + me, Date.now());
+  open.clear(); render(); enter(); scrollTo(0, 0);
 };
-$('mode').onclick = () => { edit = !edit; render(); };
-$('home').onclick = () => location.hash = '';
-onhashchange = () => { open.clear(); render(); scrollTo(0, 0); };
 document.addEventListener('pointerdown', () => {
   clearTimeout(timer);
   timer = setTimeout(() => { if (edit) { edit = false; render(); } }, 180000);
@@ -170,6 +282,7 @@ A.onAuthStateChanged(auth, user => {
   $('app').hidden = document.querySelector('nav').hidden = !user;
   if (!user) return;
   me = user.email.split('@')[0];
+  enter();
   stops = Object.keys(data).map(col => S.onSnapshot(S.collection(db, col),
     snap => { data[col] = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
     e => alert('Could not load: ' + e.message)));
