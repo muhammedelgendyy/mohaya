@@ -24,6 +24,7 @@ p{overflow-wrap:anywhere}
 <script>
 const $ = id => document.getElementById(id);
 const enc = encodeURIComponent;
+const RESOLVER = 'PASTE_YOUR_WORKER_URL_HERE';
 
 function embedFor(u) {
   const h = u.hostname.replace(/^(www|m)\./, ''), p = u.pathname;
@@ -44,7 +45,15 @@ async function show() {
   if (!found) return $('info').textContent = 'No link found. Copy a link and try again.';
   let url;
   try { url = new URL(found[0]); } catch { return $('info').textContent = 'That link is not valid.'; }
-  let result = embedFor(url);
+  let target = url;
+  if (url.hostname === 'fb.watch' || (url.hostname.endsWith('facebook.com') && url.pathname.startsWith('/share/'))) {
+    $('info').textContent = 'Facebook share link, looking it up…';
+    try {
+      const d = await (await fetch(RESOLVER + '?url=' + enc(url.href))).json();
+      if (d.url) target = new URL(d.url);
+    } catch (e) { /* falls back to the original link */ }
+  }
+  let result = embedFor(target);
   if (!result && url.hostname.endsWith('tiktok.com')) {
     $('info').textContent = 'Short TikTok link, looking it up…';
     try {
@@ -52,7 +61,7 @@ async function show() {
       if (d.embed_product_id) result = ['TikTok (short link)', 'https://www.tiktok.com/player/v1/' + d.embed_product_id];
     } catch (e) { /* reported below */ }
   }
-  $('info').textContent = (result ? 'Detected: ' + result[0] : 'Could not build a preview for this link') + '. Link: ' + url.href;
+  $('info').textContent = (result ? 'Detected: ' + result[0] : 'Could not build a preview for this link') + '. Link: ' + target.href;
   if (result) {
     const f = document.createElement('iframe');
     f.src = result[1];
