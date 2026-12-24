@@ -2,84 +2,178 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<title>Preview test</title>
+<meta name="apple-mobile-web-app-title" content="Mohaya">
+<title>Mohaya</title>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet">
 <style>
-:root{color-scheme:light dark}
-body{font:17px ui-rounded,system-ui,sans-serif;max-width:480px;margin:auto;padding:16px}
-button,input,a.btn{font:inherit;box-sizing:border-box;border-radius:14px;padding:12px 16px}
-input{width:100%;border:2px solid #8886}
-button,a.btn{display:inline-block;margin:8px 6px 0 0;border:0;background:#6d4aff;color:#fff;box-shadow:0 4px 0 #43289f;text-decoration:none}
-iframe{width:100%;height:640px;border:0;margin-top:16px;border-radius:14px}
-p{overflow-wrap:anywhere}
+:root{--ink:#35304f;--v:#605aa6;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#fff9f1;color:var(--ink);font:500 16px Nunito,system-ui,sans-serif}
+main{max-width:480px;margin:auto;padding:calc(env(safe-area-inset-top) + 16px) 18px 130px}
+h1{font:600 36px 'Barlow Condensed',sans-serif;text-transform:uppercase;margin:0 0 12px;overflow-wrap:anywhere}
+button,.btn{font:700 15px Nunito,system-ui,sans-serif;color:var(--ink);border:0;border-radius:22px;background:#fff;min-height:44px;padding:8px 16px;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;transition:transform .2s}
+button:active{transform:scale(.93)}
+input,textarea{width:100%;font:inherit;font-size:16px;padding:13px 16px;border:2px solid #605aa655;border-radius:18px;background:#fff;color:var(--ink);margin-bottom:10px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:18px}
+.tile{min-height:120px;border-radius:24px;align-items:flex-end;justify-content:flex-start;text-align:left;font-size:18px;overflow-wrap:anywhere}
+.card{background:#fff;border:2px solid #ffd3e3;border-radius:22px;padding:14px;margin-bottom:12px;overflow-wrap:anywhere;white-space:pre-wrap}
+.card.done{opacity:.6}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;align-items:center;white-space:normal}
+.row button,.row .btn{background:#f1edf7}
+iframe{width:100%;height:600px;border:0;border-radius:16px;margin-top:10px}
+nav{position:fixed;left:18px;right:18px;max-width:444px;margin:auto;bottom:calc(env(safe-area-inset-bottom) + 14px);height:66px;border-radius:33px;display:flex;justify-content:space-around;align-items:center;background:#ffffff66;border:1px solid #fffc;box-shadow:inset 0 1px 1px #fff,0 10px 30px #35304f2e;backdrop-filter:blur(14px) saturate(180%);-webkit-backdrop-filter:blur(14px) saturate(180%)}
+nav button{background:transparent}
+nav .plus{background:var(--v);color:#fff;font-size:28px;width:52px;height:52px}
+.edit .tile{animation:wiggle .35s infinite alternate}
+@keyframes wiggle{from{rotate:-1deg}to{rotate:1deg}}
+@media(prefers-reduced-motion:reduce){.edit .tile{animation:none}}
+dialog{width:min(92vw,420px);border:0;border-radius:26px;background:#fff9f1;padding:18px}
+[hidden]{display:none!important}
 </style>
 </head>
 <body>
-<h1>Preview test</h1>
-<input id="in" placeholder="Or long-press to paste a link here" dir="auto">
-<button id="paste">Paste link</button><button id="show">Show preview</button>
-<p id="info"></p>
-<div id="out"></div>
-<script>
-const $ = id => document.getElementById(id);
-const enc = encodeURIComponent;
+<main>
+<section id="login" hidden><h1>Mohaya</h1>
+<input id="user" placeholder="Username" autocapitalize="none" autocomplete="username">
+<input id="pass" type="password" placeholder="Password" autocomplete="current-password">
+<button id="go">Log in</button><p id="err"></p></section>
+<section id="app"></section>
+</main>
+<nav hidden><button id="home">Home</button><button class="plus" id="add" aria-label="Add idea">+</button><button id="mode"></button></nav>
+<dialog><textarea id="text" rows="4" dir="auto"></textarea><div class="row"><button id="paste">Paste</button><button id="save">Save</button><button id="cancel">Cancel</button></div></dialog>
+<script type="module">
+const F = 'https://www.gstatic.com/firebasejs/11.0.2/firebase-';
+const { initializeApp } = await import(F + 'app.js');
+const A = await import(F + 'auth.js');
+const S = await import(F + 'firestore.js');
+
+const DOMAIN = '@mohaya.com';
+const NAMES = { moh: 'Momo', aya: 'Ayoya' };
 const RESOLVER = 'PASTE_YOUR_WORKER_URL_HERE';
 
-function embedFor(u) {
-  const h = u.hostname.replace(/^(www|m)\./, ''), p = u.pathname;
-  let m;
-  if (h.endsWith('tiktok.com') && (m = p.match(/\/(video|photo)\/(\d+)/)))
-    return ['TikTok', 'https://www.tiktok.com/player/v1/' + m[2]];
-  if (h === 'instagram.com' && (m = p.match(/\/(reel|reels|p|tv)\/([\w-]+)/)) && !p.startsWith('/share'))
-    return ['Instagram', `https://www.instagram.com/${m[1] === 'p' ? 'p' : 'reel'}/${m[2]}/embed`];
-  if (h === 'facebook.com' || h === 'fb.watch') {
-    const video = h === 'fb.watch' || /reel|video|watch|share\/[rv]\//.test(p);
-    return ['Facebook', `https://www.facebook.com/plugins/${video ? 'video' : 'post'}.php?show_text=false&href=${enc(u.href)}`];
-  }
-}
+const app = initializeApp({ apiKey: "AIzaSyA_CTU1vnXm-oBtRAEt7v6BL5ldP_5vYko", authDomain: "mohaya.firebaseapp.com", projectId: "mohaya", appId: "1:344788818604:web:ef7ac40b8f1e659c819d09" });
+const auth = A.getAuth(app);
+const db = S.initializeFirestore(app, { localCache: S.persistentLocalCache() });
 
-async function show() {
-  $('out').replaceChildren();
-  const found = $('in').value.match(/https?:\/\/\S+/);
-  if (!found) return $('info').textContent = 'No link found. Copy a link and try again.';
-  let url;
-  try { url = new URL(found[0]); } catch { return $('info').textContent = 'That link is not valid.'; }
-  let target = url;
-  if (url.hostname === 'fb.watch' || (url.hostname.endsWith('facebook.com') && url.pathname.startsWith('/share/'))) {
-    $('info').textContent = 'Facebook share link, looking it up…';
-    try {
-      const d = await (await fetch(RESOLVER + '?url=' + enc(url.href))).json();
-      if (d.url) target = new URL(d.url);
-    } catch (e) { /* falls back to the original link */ }
-  }
-  let result = embedFor(target);
-  if (!result && url.hostname.endsWith('tiktok.com')) {
-    $('info').textContent = 'Short TikTok link, looking it up…';
-    try {
-      const d = await (await fetch('https://www.tiktok.com/oembed?url=' + enc(url.href))).json();
-      if (d.embed_product_id) result = ['TikTok (short link)', 'https://www.tiktok.com/player/v1/' + d.embed_product_id];
-    } catch (e) { /* reported below */ }
-  }
-  $('info').textContent = (result ? 'Detected: ' + result[0] : 'Could not build a preview for this link') + '. Link: ' + target.href;
-  if (result) {
-    const f = document.createElement('iframe');
-    f.src = result[1];
-    f.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
-    f.allowFullscreen = true;
-    $('out').append(f);
-  }
-  const a = document.createElement('a');
-  a.className = 'btn'; a.href = url.href; a.target = '_blank'; a.rel = 'noopener';
-  a.textContent = 'Open in app';
-  $('out').prepend(a);
-}
+const $ = id => document.getElementById(id);
+const data = { nodes: [], ideas: [] };
+const open = new Set();
+let edit = false, me = '', stops = [], timer;
+const here = () => location.hash.slice(1) || 'root';
 
-$('show').onclick = show;
+function el(tag, props = {}, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids.filter(Boolean));
+  return e;
+}
+const fail = e => alert('Could not save: ' + e.message);
+const create = (col, o) => S.addDoc(S.collection(db, col), { ...o, createdBy: me, createdAt: Date.now() }).catch(fail);
+const update = (col, id, o) => S.updateDoc(S.doc(db, col, id), o).catch(fail);
+
+function ask(value = '') {
+  const d = document.querySelector('dialog');
+  $('text').value = value;
+  d.showModal();
+  return new Promise(done => {
+    $('save').onclick = () => { done($('text').value.trim()); d.close(); };
+    $('cancel').onclick = () => { done(''); d.close(); };
+    d.oncancel = () => done('');
+  });
+}
 $('paste').onclick = async () => {
-  try { $('in').value = await navigator.clipboard.readText(); show(); }
-  catch { $('info').textContent = 'Paste was blocked. Long-press the box and paste.'; }
+  try { $('text').value += await navigator.clipboard.readText(); } catch { }
 };
+
+function embed(link) {
+  const u = new URL(link), h = u.hostname.replace(/^(www|m)\./, ''), p = u.pathname;
+  let m;
+  if (h.endsWith('tiktok.com') && (m = p.match(/\/(video|photo)\/(\d+)/))) return 'https://www.tiktok.com/player/v1/' + m[2];
+  if (h === 'instagram.com' && !p.startsWith('/share') && (m = p.match(/\/(reel|reels|p|tv)\/([\w-]+)/))) return `https://www.instagram.com/${m[1] === 'p' ? 'p' : 'reel'}/${m[2]}/embed`;
+  if (h === 'facebook.com') return `https://www.facebook.com/plugins/${/reel|video|watch/.test(p) ? 'video' : 'post'}.php?show_text=false&href=${encodeURIComponent(link)}`;
+}
+
+async function resolve(link) {
+  try {
+    const u = new URL(link);
+    if (u.hostname === 'fb.watch' || (u.hostname.endsWith('facebook.com') && u.pathname.startsWith('/share/')))
+      return (await (await fetch(RESOLVER + '?url=' + encodeURIComponent(link))).json()).url || link;
+    if (/^v[mt]\.tiktok\.com$/.test(u.hostname) || u.pathname.startsWith('/t/')) {
+      const d = await (await fetch('https://www.tiktok.com/oembed?url=' + encodeURIComponent(link))).json();
+      if (d.embed_product_id) return 'https://www.tiktok.com/@_/video/' + d.embed_product_id;
+    }
+  } catch { }
+  return link;
+}
+
+async function ideaFrom(value) {
+  const link = value.match(/https?:\/\/\S+/)?.[0] || '';
+  return { text: value.replace(link, '').trim(), url: link ? await resolve(link) : '' };
+}
+
+function card(i) {
+  const src = i.url && embed(i.url);
+  return el('div', { className: 'card' + (i.doneAt ? ' done' : ''), dir: 'auto' },
+    el('div', { textContent: i.text || i.url }),
+    src && open.has(i.id) && el('iframe', { src, allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }),
+    el('div', { className: 'row' },
+      el('small', { textContent: NAMES[i.createdBy] || i.createdBy }),
+      src && el('button', { textContent: open.has(i.id) ? 'Hide' : 'Preview', onclick: () => { open.has(i.id) ? open.delete(i.id) : open.add(i.id); render(); } }),
+      i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', textContent: 'Open in app' }),
+      el('button', { textContent: i.doneAt ? '✓ Done by ' + (NAMES[i.doneBy] || '') : 'Mark done', onclick: () => update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me }) }),
+      edit && el('button', { textContent: 'Edit', onclick: async () => { const v = await ask([i.text, i.url].filter(Boolean).join('\n')); if (v) update('ideas', i.id, await ideaFrom(v)); } }),
+      edit && el('button', { textContent: 'Delete', onclick: () => confirm('Delete this idea?') && update('ideas', i.id, { deletedAt: Date.now() }) })));
+}
+
+function render() {
+  const id = here(), node = data.nodes.find(n => n.id === id);
+  const live = list => list.filter(x => !x.deletedAt).sort((a, b) => a.createdAt - b.createdAt);
+  const tints = ['#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8'];
+  document.body.classList.toggle('edit', edit);
+  $('mode').textContent = edit ? 'Editing ✓' : '🔒 View';
+  const tiles = live(data.nodes).filter(n => n.parentId === id).map((n, k) =>
+    el('button', { className: 'tile', textContent: n.title, dir: 'auto', style: 'background:' + tints[k % 5], onclick: () => location.hash = n.id }));
+  $('app').replaceChildren(...[
+    node && el('button', { textContent: '‹ Back', onclick: () => location.hash = node.parentId === 'root' ? '' : node.parentId }),
+    el('h1', { textContent: node ? node.title : 'Our ideas', dir: 'auto' }),
+    edit && el('div', { className: 'row' },
+      el('button', { textContent: '+ Category', onclick: async () => { const title = await ask(); if (title) create('nodes', { title, parentId: id }); } }),
+      node && el('button', { textContent: 'Rename', onclick: async () => { const title = await ask(node.title); if (title) update('nodes', id, { title }); } }),
+      node && el('button', { textContent: 'Delete', onclick: () => { if (confirm('Delete this category and everything in it?')) { update('nodes', id, { deletedAt: Date.now() }); location.hash = node.parentId === 'root' ? '' : node.parentId; } } })),
+    el('p'),
+    el('div', { className: 'grid' }, ...tiles),
+    ...live(data.ideas).filter(i => i.nodeId === id).map(card)
+  ].filter(Boolean));
+}
+
+$('add').onclick = async () => {
+  const nodeId = here();
+  edit = true; render();
+  const v = await ask();
+  if (v) create('ideas', { nodeId, ...await ideaFrom(v) });
+};
+$('mode').onclick = () => { edit = !edit; render(); };
+$('home').onclick = () => location.hash = '';
+onhashchange = () => { open.clear(); render(); scrollTo(0, 0); };
+document.addEventListener('pointerdown', () => {
+  clearTimeout(timer);
+  timer = setTimeout(() => { if (edit) { edit = false; render(); } }, 180000);
+});
+
+$('go').onclick = () => A.signInWithEmailAndPassword(auth, $('user').value.trim().toLowerCase() + DOMAIN, $('pass').value)
+  .catch(() => $('err').textContent = 'Wrong username or password.');
+
+A.onAuthStateChanged(auth, user => {
+  stops.forEach(stop => stop());
+  $('login').hidden = !!user;
+  $('app').hidden = document.querySelector('nav').hidden = !user;
+  if (!user) return;
+  me = user.email.split('@')[0];
+  stops = Object.keys(data).map(col => S.onSnapshot(S.collection(db, col),
+    snap => { data[col] = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
+    e => alert('Could not load: ' + e.message)));
+});
 </script>
 </body>
 </html>
