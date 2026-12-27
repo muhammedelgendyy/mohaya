@@ -55,10 +55,26 @@ html{touch-action:pan-x pan-y}body{overscroll-behavior-y:contain}
 .icons{grid-template-columns:repeat(6,1fr);max-height:230px;overflow:auto}.icons button{padding:0;font-size:24px}.icons input{grid-column:1/-1;margin:0}
 .tile .emoji{font-size:42px;line-height:1}
 #pull{position:fixed;top:env(safe-area-inset-top);left:0;right:0;text-align:center;font-weight:800;pointer-events:none}
+dialog{margin:auto auto 0;width:100%;max-width:480px;max-height:88dvh;border-radius:30px 30px 0 0;padding-bottom:calc(env(safe-area-inset-bottom) + 18px)}
+dialog::backdrop{background:#35304f66}dialog[open]{animation:up .35s}@keyframes up{from{translate:0 100%}}
+.tile{color:#35304f}.card{touch-action:pan-y;transition:translate .2s}
+.thumb{display:block;width:100%;height:160px;border-radius:16px;margin-top:10px;object-fit:cover;background:linear-gradient(135deg,#e8dbff,#ffd3e3)}
+button.thumb{font-size:18px}
+.av{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:50%;color:#fff;font-weight:800;margin-right:auto}
+.couple{display:block;margin:0 auto;width:150px}.empty{text-align:center;padding:20px}
+.gift{width:100%;font-size:18px;background:#ffd3e3;margin-bottom:16px;min-height:80px}.gift span{font-size:42px;margin-right:12px;animation:shake 1.2s infinite}
+@keyframes shake{10%,30%{rotate:-12deg}20%,40%{rotate:12deg}50%{rotate:0deg}}
+.swing svg{animation:shake .7s}
+.stamp{position:fixed;z-index:9;pointer-events:none;font-size:90px}
+#toast{position:fixed;left:18px;right:18px;bottom:100px;max-width:444px;margin:auto;background:#35304f;color:#fff;border-radius:22px;padding:6px 6px 6px 18px;display:flex;justify-content:space-between;align-items:center;z-index:8}
+body.night{background:#241f30;--ink:#f6eee6;--v:#8d85d6;color-scheme:dark}
+.night :is(.card,button:not(.tile,.gift,.thumb,.plus),.btn,input,textarea,dialog){background-color:#342d45;color:#f6eee6}
+.night nav{background:#342d45aa;border-color:#fff3;box-shadow:0 10px 30px #0006}.night .row .on,.night header .on{background:#3f6b57}.night nav button:not(.plus){background:transparent}.night nav button.active{background:#ffffff22;color:#d8d3ff}
 </style>
 </head>
 <body>
 <div id="pull"></div>
+<div id="toast" hidden><span>Deleted</span><button id="undo">Undo</button></div>
 <main>
 <section id="login" hidden><h1>Mohaya</h1>
 <input id="user" placeholder="Username" autocapitalize="none" autocomplete="username">
@@ -120,13 +136,79 @@ function icon(name) {
 }
 const btn = (name, label, onclick, cls = 'round') => el('button', { className: cls, ariaLabel: label, onclick }, icon(name));
 
-function ask({ title = '', url = '', pick = '' } = {}) {
+const COLORS = ['#fff9f1', '#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8', '#d6ecff'];
+const PATTERNS = {
+  plain: ['none', 'auto'],
+  dots: ['radial-gradient(#605aa633 3px,transparent 4px)', '28px 28px'],
+  stripes: ['repeating-linear-gradient(45deg,#605aa618 0 10px,transparent 10px 24px)', 'auto'],
+  grid: ['linear-gradient(#605aa622 1px,transparent 1px),linear-gradient(90deg,#605aa622 1px,transparent 1px)', '30px 30px'],
+  hearts: [`url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48'%3E%3Ctext x='12' y='30' font-size='20' opacity='.25'%3E%E2%9D%A4%3C/text%3E%3C/svg%3E")`, '48px 48px']
+};
+const COUPLE = `<svg viewBox="0 0 140 120" class="couple" style="width:130px;height:110px;fill:none;stroke:#35304f;stroke-width:2.5"><path d="M12 120V88q0-28 30-28t30 28v32z" style="fill:#605aa6"/><path d="M68 120V90q0-28 30-28t30 28v30z" style="fill:#ff8a75"/><circle cx="46" cy="40" r="20" style="fill:#e9a57e"/><path d="M26 40q0-28 26-24 18 3 14 20-22 2-28-10-2 10-12 14z" style="fill:#35304f"/><circle cx="94" cy="44" r="20" style="fill:#f2bf9b"/><path d="M74 48q-6-34 24-28 24 6 16 42l-8-4q4-18-4-24-10 12-28 14z" style="fill:#8a4b32"/><path d="M70 14c-14-9-9-18 0-10 9-8 14 1 0 10z" style="fill:#ff8a75"/></svg>`;
+function drawing() { const e = el('div'); e.innerHTML = COUPLE; return e; }
+const empty = hint => el('div', { className: 'empty' }, drawing(), el('p', { textContent: hint }));
+let undoTimer;
+function remove(col, id) {
+  update(col, id, { deletedAt: Date.now() });
+  $('toast').hidden = false;
+  $('undo').onclick = () => { update(col, id, { deletedAt: null }); $('toast').hidden = true; };
+  clearTimeout(undoTimer);
+  undoTimer = setTimeout(() => $('toast').hidden = true, 5000);
+}
+const isNight = () => { const v = localStorage.getItem('night'), h = new Date().getHours(); return v ? v === '1' : h >= 19 || h < 6; };
+function mark(i, from) {
+  if (!i.doneAt) {
+    burst(from, ['#ff8a75', '#605aa6', '#ffd45c', '#5fcf97']);
+    const r = from.getBoundingClientRect(), h = el('div', { className: 'stamp', textContent: '💗', style: `left:${innerWidth / 2 - 50}px;top:${r.y - 80}px` });
+    document.body.append(h);
+    h.animate([{ scale: 3, opacity: 0 }, { scale: 1, opacity: 1, rotate: '-15deg', offset: .3 }, { scale: 1, opacity: 1, rotate: '-15deg', offset: .7 }, { opacity: 0 }], 1100).onfinish = () => h.remove();
+  }
+  update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me });
+}
+function swipe(view, i) {
+  let x, y, dx = 0;
+  view.ontouchstart = e => { dx = 0; x = e.target.closest('input,iframe') ? null : e.touches[0].clientX; y = e.touches[0].clientY; };
+  view.ontouchmove = e => {
+    if (x === null) return;
+    const mx = e.touches[0].clientX - x;
+    if (Math.abs(mx) > Math.abs(e.touches[0].clientY - y) * 1.5) { dx = mx; view.style.translate = (edit ? dx : Math.max(0, dx)) + 'px'; }
+  };
+  view.ontouchend = view.ontouchcancel = async () => {
+    view.style.translate = '';
+    const moved = dx; dx = 0;
+    if (moved > 90) mark(i, view);
+    else if (moved < -90 && edit) { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }
+  };
+}
+const thumbs = {};
+function thumb(i) {
+  const u = new URL(i.url), yt = i.url.match(/(?:youtu\.be\/|v=|shorts\/)([\w-]{11})/);
+  const box = el('button', { className: 'thumb', textContent: '▶ ' + u.hostname.replace(/^www\./, ''), onclick: () => toggle(open, i.id) });
+  const show = src => { if (src) box.replaceWith(el('img', { className: 'thumb', src, alt: 'Preview', onclick: () => toggle(open, i.id) })); };
+  if (u.hostname.includes('youtu') && yt) setTimeout(show, 0, `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg`);
+  else if (u.hostname.endsWith('tiktok.com')) (thumbs[i.url] ||= fetch('https://www.tiktok.com/oembed?url=' + encodeURIComponent(i.url)).then(r => r.json()).then(d => d.thumbnail_url).catch(() => '')).then(src => setTimeout(show, 0, src));
+  return box;
+}
+function zoom(from, color, hash) {
+  const r = from.getBoundingClientRect();
+  const z = el('div', { style: `position:fixed;z-index:7;background:${color};border-radius:24px` });
+  document.body.append(z);
+  z.animate([{ left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px' }, { left: 0, top: 0, width: '100vw', height: '100vh' }], { duration: 300, easing: 'ease-in', fill: 'forwards' }).onfinish = () => {
+    location.hash = hash;
+    z.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).onfinish = () => z.remove();
+  };
+}
+function ask({ title = '', url = '', pick = '', color = '', pattern = 'plain' } = {}) {
   const d = document.querySelector('dialog');
   $('text').value = title; $('link').value = url;
   $('text').placeholder = pick ? 'Category name' : 'Title or context';
   $('linkbox').hidden = $('paste').hidden = !!pick;
   $('icons').hidden = !pick;
   const draw = () => $('icons').replaceChildren(
+    ...COLORS.map(c => el('button', { textContent: c === color ? '✓' : '', ariaLabel: 'Color', style: 'background:' + c + ';color:#35304f;border:2px solid #605aa655', onclick: () => { color = c; draw(); } })),
+    el('span', { style: 'grid-column:span 5' }),
+    ...Object.keys(PATTERNS).map(k => el('button', { ariaLabel: k, textContent: k === pattern ? '✓' : '', style: `background-image:${PATTERNS[k][0]};background-size:${PATTERNS[k][1]}`, onclick: () => { pattern = k; draw(); } })),
+    el('span', { style: 'grid-column:span 1' }),
     ...EMOJI.map(k => el('button', { textContent: k, className: k === pick ? 'on' : '', onclick: () => { pick = k; draw(); } })),
     el('input', { placeholder: 'Or type any emoji', value: EMOJI.includes(pick) || ICONS[pick] ? '' : pick, oninput: e => pick = e.target.value.trim() || '⭐' }));
   if (pick) draw();
@@ -135,7 +217,7 @@ function ask({ title = '', url = '', pick = '' } = {}) {
     const end = v => { d.close(); done(v); };
     $('save').onclick = () => {
       const t = $('text').value.trim();
-      if (t) end({ title: t, url: $('link').value.trim(), icon: pick }); else $('text').focus();
+      if (t) end({ title: t, url: $('link').value.trim(), icon: pick, color, pattern }); else $('text').focus();
     };
     $('cancel').onclick = () => end(null);
     d.oncancel = () => done(null);
@@ -210,29 +292,31 @@ const toggle = (set, id) => { set.has(id) ? set.delete(id) : set.add(id); render
 function card(i, showPath) {
   const src = i.url && embed(i.url);
   const notes = byTime(data.comments.filter(c => c.ideaId === i.id));
-  const done = btn('check', 'Done', () => { if (!i.doneAt) burst(done, ['#ff8a75', '#605aa6', '#ffd45c', '#5fcf97']); update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me }); }, i.doneAt ? 'round on' : 'round');
+  const done = btn('check', 'Done', () => mark(i, done), i.doneAt ? 'round on' : 'round');
   const box = el('input', { placeholder: 'Write a comment, then press return', dir: 'auto', value: drafts[i.id] || '', oninput: () => drafts[i.id] = box.value,
     onkeydown: e => { if (e.key === 'Enter' && box.value.trim()) { create('comments', { ideaId: i.id, text: box.value.trim() }); delete drafts[i.id]; box.value = ''; } } });
   const view = el('div', { className: 'card' + (i.doneAt ? ' done' : ''), dir: 'auto' },
     showPath && el('small', { textContent: path(i.nodeId) }),
     el('div', { textContent: i.text || i.url }),
+    src && !open.has(i.id) && thumb(i),
     src && open.has(i.id) && el('iframe', { src, allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }),
     el('div', { className: 'row' },
-      el('small', { textContent: NAMES[i.createdBy] || i.createdBy }),
+      el('span', { className: 'av', title: NAMES[i.createdBy], textContent: (NAMES[i.createdBy] || i.createdBy)[0], style: 'background:' + (i.createdBy === 'moh' ? '#605aa6' : '#e96f59') }),
       src && btn('play', 'Preview', () => toggle(open, i.id), open.has(i.id) ? 'round on' : 'round'),
       i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', ariaLabel: 'Open in app' }, icon('open')),
       btn('chat', 'Comments', () => toggle(talk, i.id), 'round'), el('span', { textContent: notes.length || '' }), done,
       edit && btn('pen', 'Edit', async () => { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }),
       edit && btn('move', 'Move', async () => { const to = await choose(i.nodeId); if (to) update('ideas', i.id, { nodeId: to, order: Date.now() }); }),
-      edit && btn('trash', 'Delete', () => confirm('Delete this idea?') && update('ideas', i.id, { deletedAt: Date.now() }))),
+      edit && btn('trash', 'Delete', () => remove('ideas', i.id))),
     talk.has(i.id) && el('div', {}, ...notes.map(c => el('p', { dir: 'auto', textContent: (NAMES[c.createdBy] || c.createdBy) + ': ' + c.text })), box));
   view.dataset.id = i.id;
+  swipe(view, i);
   return view;
 }
 
 function tile(n, k) {
   const tints = ['#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8'];
-  const view = el('button', { className: 'tile', dir: 'auto', style: 'background:' + tints[k % 5], onclick: () => location.hash = n.id },
+  const view = el('button', { className: 'tile', dir: 'auto', style: 'background:' + (n.color && n.color !== COLORS[0] ? n.color : tints[k % 5]), onclick: () => zoom(view, view.style.backgroundColor, n.id) },
     ICONS[n.icon] || !n.icon ? icon(n.icon) : el('span', { className: 'emoji', textContent: n.icon }), el('span', { textContent: n.title }),
     news().some(i => inside(i.nodeId, n.id)) && el('span', { className: 'badge', textContent: 'New' }));
   view.dataset.id = n.id;
@@ -246,13 +330,18 @@ function results() {
     ...liveIdeas().filter(i => has(i.text) || has(i.url) || data.comments.some(c => c.ideaId === i.id && has(c.text))).map(i => card(i, true))];
 }
 
+let lastX = null;
 function render() {
   const id = here(), page = ['new', 'search', 'trash'].includes(id) ? id : '', node = !page && nodeOf(id);
   const up = () => location.hash = !node || node.parentId === 'root' ? '' : node.parentId;
   document.body.classList.toggle('edit', edit);
-  const title = { new: 'New for you', search: 'Search', trash: 'Trash' }[page] || (node ? node.title : 'Our ideas');
+  document.body.classList.toggle('night', isNight());
+  const bg = PATTERNS[node?.pattern] || PATTERNS.plain;
+  Object.assign(document.body.style, { backgroundColor: !isNight() && node?.color || '', backgroundImage: bg[0], backgroundSize: bg[1] });
+  const h = new Date().getHours(), hello = `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${NAMES[me] || me}`;
+  const title = { new: 'New for you', search: 'Search', trash: 'Trash' }[page] || (node ? node.title : hello);
   let body = [];
-  if (page === 'new') body = news().length ? news().map(i => card(i, true)) : [el('p', { textContent: 'You are all caught up.' })];
+  if (page === 'new') body = news().length ? news().map(i => card(i, true)) : [empty('You are all caught up.')];
   else if (page === 'search') {
     const out = el('div', {}, ...results());
     body = [el('input', { placeholder: 'Search ideas, comments, categories', value: query, dir: 'auto', oninput: e => { query = e.target.value; out.replaceChildren(...results()); } }), out];
@@ -260,26 +349,29 @@ function render() {
     body = ['nodes', 'ideas'].flatMap(col => data[col].filter(x => x.deletedAt).map(x => el('div', { className: 'card' },
       el('div', { textContent: x.title || x.text || x.url }),
       el('div', { className: 'row' }, edit ? el('button', { textContent: 'Restore', onclick: () => update(col, x.id, { deletedAt: null }) }) : el('small', { textContent: 'Unlock to restore' })))));
-    if (!body.length) body = [el('p', { textContent: 'The trash is empty.' })];
+    if (!body.length) body = [empty('The trash is empty.')];
   } else {
     const count = news().length;
     body = [
-      !node && count && el('div', { className: 'hero', textContent: count + ' new from your favorite person', onclick: () => location.hash = 'new' }),
+      !node && drawing(),
+      !node && count && el('button', { className: 'gift', onclick: e => { const g = e.currentTarget; burst(g, ['#ff8a75', '#605aa6', '#ffd45c']); g.animate([{ scale: 1 }, { scale: 1.15, rotate: '4deg' }, { scale: 0, opacity: 0 }], 600).onfinish = () => location.hash = 'new'; } }, el('span', { textContent: '🎁' }), count + ' new for you'),
       node && el('p', { textContent: path(id) }),
       edit && el('div', { className: 'row' },
-        el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: '⭐' }); if (v) create('nodes', { title: v.title, icon: v.icon, parentId: id }); } }),
-        node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || '⭐' }); if (v) update('nodes', id, { title: v.title, icon: v.icon }); }),
+        el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: '⭐' }); if (v) create('nodes', { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern, parentId: id }); } }),
+        node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || '⭐', color: node.color || '', pattern: node.pattern || 'plain' }); if (v) update('nodes', id, { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern }); }),
         node && btn('move', 'Move category', async () => { const to = await choose(node.parentId, id); if (to) update('nodes', id, { parentId: to, order: Date.now() }); }),
-        node && btn('trash', 'Delete category', () => { if (confirm('Delete this category and everything in it?')) { update('nodes', id, { deletedAt: Date.now() }); up(); } })),
+        node && btn('trash', 'Delete category', () => { remove('nodes', id); up(); })),
       el('p'),
       sortable(el('div', { className: 'grid' }, ...byTime(data.nodes.filter(n => n.parentId === id && !n.deletedAt)).map(tile)), 'nodes'),
+      !data.nodes.some(n => n.parentId === id && !n.deletedAt) && !liveIdeas().some(i => i.nodeId === id) && empty(edit ? 'Add a category, or tap + for an idea.' : 'Nothing here yet. Tap the lock to add something.'),
       sortable(el('div', {}, ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))), 'ideas')
     ];
   }
   $('app').replaceChildren(el('header', {},
     node && btn('back', 'Back', up),
     el('h1', { textContent: title, dir: 'auto' }),
-    btn(edit ? 'pen' : 'lock', edit ? 'Editing, tap to lock' : 'View mode, tap to edit', () => { edit = !edit; render(); }, edit ? 'round on' : 'round')),
+    btn(edit ? 'pen' : 'lock', edit ? 'Editing, tap to lock' : 'View mode, tap to edit', () => { edit = !edit; render(); $('app').querySelector('header > :last-child').classList.add('swing'); }, edit ? 'round on' : 'round'),
+    !node && !page && el('button', { className: 'round', ariaLabel: 'Night mode', textContent: isNight() ? '☀️' : '🌙', onclick: () => { localStorage.setItem('night', isNight() ? '0' : '1'); render(); } })),
     ...body.filter(Boolean));
   const tab = (name, label, hash) => {
     const active = (page || '') === hash;
@@ -290,6 +382,8 @@ function render() {
   $('nav').replaceChildren(...[tab('home', 'Home', ''), tab('bell', 'New', 'new'),
     edit && !page && btn('plus', 'Add idea', async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); }, 'plus'),
     tab('search', 'Search', 'search'), tab('trash', 'Trash', 'trash')].filter(Boolean));
+  const on = $('nav').querySelector('.active');
+  if (on) { if (lastX !== null && lastX !== on.offsetLeft) on.animate([{ translate: (lastX - on.offsetLeft) + 'px' }, { translate: '0px' }], { duration: 350, easing: 'ease-out' }); lastX = on.offsetLeft; }
 }
 
 function enter() {
