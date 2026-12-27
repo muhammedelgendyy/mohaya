@@ -70,6 +70,15 @@ button.thumb{font-size:18px}
 body.night{background:#241f30;--ink:#f6eee6;--v:#8d85d6;color-scheme:dark}
 .night :is(.card,button:not(.tile,.gift,.thumb,.plus),.btn,input,textarea,dialog){background-color:#342d45;color:#f6eee6}
 .night nav{background:#342d45aa;border-color:#fff3;box-shadow:0 10px 30px #0006}.night .row .on,.night header .on{background:#3f6b57}.night nav button:not(.plus){background:transparent}.night nav button.active{background:#ffffff22;color:#d8d3ff}
+.icons input[type=color]{grid-column:span 4;height:44px;padding:4px}.icons .reset{grid-column:span 2;font-size:14px}.icons small{grid-column:1/-1}
+.av{margin-right:0;overflow:hidden;background:#fff;border:2px solid #605aa655}.av svg{width:100%;height:100%;stroke:#35304f}
+nav{touch-action:none;user-select:none;-webkit-user-select:none}nav button{position:relative;z-index:1}
+body nav button.active,.night nav button.active{background:transparent;box-shadow:none}
+#lens{position:absolute;top:5px;left:0;width:58px;height:54px;border-radius:26px;background:#ffffffd9;box-shadow:inset 0 1px 1px #fff,0 3px 10px #35304f26;transition:scale .2s}
+.night #lens{background:#ffffff26}#lens.drag{scale:1.18}
+#pull{z-index:10}.loader{display:inline-flex;gap:8px;padding:10px 18px;border-radius:22px;background:#ffffffd9;font-size:22px}
+.loader b{animation:hop .6s infinite alternate}.loader b:nth-child(2){animation-delay:.2s}.loader b:nth-child(3){animation-delay:.4s}
+@keyframes hop{to{translate:0 -9px;scale:1.2}}
 </style>
 </head>
 <body>
@@ -198,6 +207,44 @@ function zoom(from, color, hash) {
     z.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 300, fill: 'forwards' }).onfinish = () => z.remove();
   };
 }
+const tint = c => COLORS.includes(c) ? c : `color-mix(in srgb, ${c} 45%, white)`;
+function backdrop(pattern) {
+  if (!pattern || PATTERNS[pattern]) return PATTERNS[pattern] || PATTERNS.plain;
+  const t = pattern.replace(/[<&]/g, '');
+  return [`url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="72" height="72"><text x="6" y="30" font-size="22" opacity=".3">${t}</text><text x="42" y="66" font-size="22" opacity=".3">${t}</text></svg>`)}")`, '72px 72px'];
+}
+const face = (box, body) => `<svg viewBox="${box}" stroke-width="2.5" stroke-linejoin="round">${body}</svg>`;
+const FACES = {
+  moh: face('18 8 56 56', '<path d="M12 120V88q0-28 30-28t30 28v32z" fill="#605aa6"/><circle cx="46" cy="40" r="20" fill="#e9a57e"/><path d="M26 40q0-28 26-24 18 3 14 20-22 2-28-10-2 10-12 14z" fill="#35304f"/><path d="M40 48q6 5 12 0" fill="none"/>'),
+  aya: face('66 12 56 56', '<path d="M68 120V90q0-28 30-28t30 28v30z" fill="#ff8a75"/><circle cx="94" cy="44" r="20" fill="#f2bf9b"/><path d="M74 48q-6-34 24-28 24 6 16 42l-8-4q4-18-4-24-10 12-28 14z" fill="#8a4b32"/><path d="M88 52q6 5 12 0" fill="none"/>')
+};
+function avatar(who) {
+  const a = el('span', { className: 'av', title: NAMES[who] || who });
+  a.innerHTML = FACES[who] || '';
+  return a;
+}
+function purge(col, id) {
+  if (!confirm('Delete forever? This cannot be undone.')) return;
+  const batch = S.writeBatch(db), drop = (c, k) => batch.delete(S.doc(db, c, k));
+  const ideas = data.ideas.filter(i => col === 'ideas' ? i.id === id : inside(i.nodeId, id));
+  if (col === 'nodes') data.nodes.filter(n => inside(n.id, id)).forEach(n => drop('nodes', n.id));
+  ideas.forEach(i => { drop('ideas', i.id); data.comments.filter(c => c.ideaId === i.id).forEach(c => drop('comments', c.id)); });
+  batch.commit().catch(fail);
+}
+function zoomBack(node) {
+  const to = node.parentId === 'root' ? '' : node.parentId;
+  const color = node.color ? tint(node.color) : '#e8dbff';
+  const full = { left: '0px', top: '0px', width: innerWidth + 'px', height: innerHeight + 'px', opacity: 1 };
+  const z = el('div', { style: `position:fixed;z-index:7;background:${color};border-radius:24px;left:0;top:0;width:100vw;height:100vh` });
+  document.body.append(z);
+  z.animate([{ opacity: 0 }, { opacity: 1 }], 150).onfinish = () => {
+    location.hash = to;
+    setTimeout(() => {
+      const tile = $('app').querySelector(`.tile[data-id="${node.id}"]`), r = tile?.getBoundingClientRect();
+      z.animate([full, r ? { left: r.x + 'px', top: r.y + 'px', width: r.width + 'px', height: r.height + 'px', opacity: .4 } : { ...full, opacity: 0 }], { duration: 350, easing: 'ease-out', fill: 'forwards' }).onfinish = () => z.remove();
+    }, 60);
+  };
+}
 function ask({ title = '', url = '', pick = '', color = '', pattern = 'plain' } = {}) {
   const d = document.querySelector('dialog');
   $('text').value = title; $('link').value = url;
@@ -205,10 +252,11 @@ function ask({ title = '', url = '', pick = '', color = '', pattern = 'plain' } 
   $('linkbox').hidden = $('paste').hidden = !!pick;
   $('icons').hidden = !pick;
   const draw = () => $('icons').replaceChildren(
-    ...COLORS.map(c => el('button', { textContent: c === color ? '✓' : '', ariaLabel: 'Color', style: 'background:' + c + ';color:#35304f;border:2px solid #605aa655', onclick: () => { color = c; draw(); } })),
-    el('span', { style: 'grid-column:span 5' }),
-    ...Object.keys(PATTERNS).map(k => el('button', { ariaLabel: k, textContent: k === pattern ? '✓' : '', style: `background-image:${PATTERNS[k][0]};background-size:${PATTERNS[k][1]}`, onclick: () => { pattern = k; draw(); } })),
-    el('span', { style: 'grid-column:span 1' }),
+    el('small', { textContent: 'Theme color, and a background emoji from your keyboard' }),
+    el('input', { type: 'color', value: color || '#ff8a75', ariaLabel: 'Theme color', oninput: e => color = e.target.value }),
+    el('button', { className: 'reset', textContent: 'Reset', onclick: () => { color = ''; pattern = 'plain'; draw(); } }),
+    el('input', { placeholder: 'Background emoji, e.g. 🌸', value: pattern === 'plain' || PATTERNS[pattern] ? '' : pattern, oninput: e => pattern = e.target.value.trim() || 'plain' }),
+    el('small', { textContent: 'Category icon' }),
     ...EMOJI.map(k => el('button', { textContent: k, className: k === pick ? 'on' : '', onclick: () => { pick = k; draw(); } })),
     el('input', { placeholder: 'Or type any emoji', value: EMOJI.includes(pick) || ICONS[pick] ? '' : pick, oninput: e => pick = e.target.value.trim() || '⭐' }));
   if (pick) draw();
@@ -301,7 +349,7 @@ function card(i, showPath) {
     src && !open.has(i.id) && thumb(i),
     src && open.has(i.id) && el('iframe', { src, allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }),
     el('div', { className: 'row' },
-      el('span', { className: 'av', title: NAMES[i.createdBy], textContent: (NAMES[i.createdBy] || i.createdBy)[0], style: 'background:' + (i.createdBy === 'moh' ? '#605aa6' : '#e96f59') }),
+      avatar(i.createdBy), el('small', { textContent: NAMES[i.createdBy] || i.createdBy, style: 'margin-right:auto' }),
       src && btn('play', 'Preview', () => toggle(open, i.id), open.has(i.id) ? 'round on' : 'round'),
       i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', ariaLabel: 'Open in app' }, icon('open')),
       btn('chat', 'Comments', () => toggle(talk, i.id), 'round'), el('span', { textContent: notes.length || '' }), done,
@@ -316,7 +364,7 @@ function card(i, showPath) {
 
 function tile(n, k) {
   const tints = ['#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8'];
-  const view = el('button', { className: 'tile', dir: 'auto', style: 'background:' + (n.color && n.color !== COLORS[0] ? n.color : tints[k % 5]), onclick: () => zoom(view, view.style.backgroundColor, n.id) },
+  const view = el('button', { className: 'tile', dir: 'auto', style: 'background:' + (n.color && n.color !== COLORS[0] ? tint(n.color) : tints[k % 5]), onclick: () => zoom(view, view.style.backgroundColor, n.id) },
     ICONS[n.icon] || !n.icon ? icon(n.icon) : el('span', { className: 'emoji', textContent: n.icon }), el('span', { textContent: n.title }),
     news().some(i => inside(i.nodeId, n.id)) && el('span', { className: 'badge', textContent: 'New' }));
   view.dataset.id = n.id;
@@ -333,11 +381,11 @@ function results() {
 let lastX = null;
 function render() {
   const id = here(), page = ['new', 'search', 'trash'].includes(id) ? id : '', node = !page && nodeOf(id);
-  const up = () => location.hash = !node || node.parentId === 'root' ? '' : node.parentId;
+  const up = () => node && zoomBack(node);
   document.body.classList.toggle('edit', edit);
   document.body.classList.toggle('night', isNight());
-  const bg = PATTERNS[node?.pattern] || PATTERNS.plain;
-  Object.assign(document.body.style, { backgroundColor: !isNight() && node?.color || '', backgroundImage: bg[0], backgroundSize: bg[1] });
+  const bg = backdrop(node?.pattern);
+  Object.assign(document.body.style, { backgroundColor: !isNight() && node?.color ? tint(node.color) : '', backgroundImage: bg[0], backgroundSize: bg[1] });
   const h = new Date().getHours(), hello = `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${NAMES[me] || me}`;
   const title = { new: 'New for you', search: 'Search', trash: 'Trash' }[page] || (node ? node.title : hello);
   let body = [];
@@ -348,7 +396,7 @@ function render() {
   } else if (page === 'trash') {
     body = ['nodes', 'ideas'].flatMap(col => data[col].filter(x => x.deletedAt).map(x => el('div', { className: 'card' },
       el('div', { textContent: x.title || x.text || x.url }),
-      el('div', { className: 'row' }, edit ? el('button', { textContent: 'Restore', onclick: () => update(col, x.id, { deletedAt: null }) }) : el('small', { textContent: 'Unlock to restore' })))));
+      el('div', { className: 'row' }, edit && el('button', { textContent: 'Restore', onclick: () => update(col, x.id, { deletedAt: null }) }), edit && el('button', { textContent: 'Delete forever', onclick: () => purge(col, x.id) }), !edit && el('small', { textContent: 'Unlock to restore or delete' })))));
     if (!body.length) body = [empty('The trash is empty.')];
   } else {
     const count = news().length;
@@ -376,14 +424,21 @@ function render() {
   const tab = (name, label, hash) => {
     const active = (page || '') === hash;
     const b = btn(name, label, () => location.hash = hash, active ? 'active' : '');
+    b.dataset.hash = hash;
     if (active) b.append(label);
     return b;
   };
   $('nav').replaceChildren(...[tab('home', 'Home', ''), tab('bell', 'New', 'new'),
     edit && !page && btn('plus', 'Add idea', async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); }, 'plus'),
     tab('search', 'Search', 'search'), tab('trash', 'Trash', 'trash')].filter(Boolean));
-  const on = $('nav').querySelector('.active');
-  if (on) { if (lastX !== null && lastX !== on.offsetLeft) on.animate([{ translate: (lastX - on.offsetLeft) + 'px' }, { translate: '0px' }], { duration: 350, easing: 'ease-out' }); lastX = on.offsetLeft; }
+  const on = $('nav').querySelector('.active'), lens = el('i', { id: 'lens', hidden: !on });
+  $('nav').prepend(lens);
+  if (on) {
+    const x = on.offsetLeft;
+    lens.style.translate = x + 'px';
+    if (lastX !== null && lastX !== x) lens.animate([{ translate: lastX + 'px', scale: 1 }, { scale: 1.2, offset: .5 }, { translate: x + 'px', scale: 1 }], { duration: 420, easing: 'cubic-bezier(.3,1.4,.5,1)' });
+    lastX = x;
+  }
 }
 
 function enter() {
@@ -401,11 +456,36 @@ document.addEventListener('pointerdown', () => {
 });
 
 let startY = null, pulled = 0;
+const LOADER = '<span class="loader"><b>💜</b><b>🧡</b><b>💛</b></span>';
 addEventListener('touchstart', e => { pulled = 0; startY = !edit && scrollY <= 0 && !document.querySelector('dialog[open]') && !e.target.closest('iframe,textarea,input') ? e.touches[0].clientY : null; }, { passive: true });
 addEventListener('touchmove', e => { if (startY === null) return; pulled = e.touches[0].clientY - startY; $('pull').textContent = pulled > 90 ? 'Release to refresh' : pulled > 30 ? 'Pull to refresh' : ''; }, { passive: true });
-addEventListener('touchend', () => { $('pull').textContent = ''; if (startY !== null && pulled > 90) location.reload(); startY = null; });
+addEventListener('touchend', () => { $('pull').textContent = ''; if (startY !== null && pulled > 90) { $('pull').innerHTML = LOADER; setTimeout(() => location.reload(), 900); } startY = null; });
 addEventListener('gesturestart', e => e.preventDefault());
 navigator.serviceWorker?.register('sw.js');
+
+let slide = null, slid = false;
+$('nav').addEventListener('pointerdown', e => { slid = false; slide = { x: e.clientX, id: e.pointerId }; });
+addEventListener('pointermove', e => {
+  const lens = $('lens');
+  if (!slide || e.pointerId !== slide.id || !lens || (!slid && Math.abs(e.clientX - slide.x) < 10)) return;
+  slid = true;
+  const box = $('nav').getBoundingClientRect();
+  lens.hidden = false;
+  lens.classList.add('drag');
+  lens.style.translate = Math.min(Math.max(e.clientX - box.left - 29, 4), box.width - 62) + 'px';
+});
+const drop = e => {
+  if (slide && slid) {
+    const tabs = [...$('nav').querySelectorAll('button[data-hash]')], far = b => { const r = b.getBoundingClientRect(); return Math.abs(r.x + r.width / 2 - e.clientX); };
+    const best = tabs.sort((a, b) => far(a) - far(b))[0];
+    lastX = parseFloat($('lens').style.translate);
+    if (location.hash.slice(1) === best.dataset.hash) render(); else location.hash = best.dataset.hash;
+  }
+  slide = null;
+};
+addEventListener('pointerup', drop);
+addEventListener('pointercancel', drop);
+$('nav').addEventListener('click', e => { if (slid) { e.stopPropagation(); e.preventDefault(); slid = false; } }, true);
 
 $('go').onclick = () => A.signInWithEmailAndPassword(auth, $('user').value.trim().toLowerCase() + DOMAIN, $('pass').value)
   .catch(() => $('err').textContent = 'Wrong username or password.');
