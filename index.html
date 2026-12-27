@@ -79,6 +79,20 @@ body nav button.active,.night nav button.active{background:transparent;box-shado
 #pull{z-index:10}.loader{display:inline-flex;gap:8px;padding:10px 18px;border-radius:22px;background:#ffffffd9;font-size:22px}
 .loader b{animation:hop .6s infinite alternate}.loader b:nth-child(2){animation-delay:.2s}.loader b:nth-child(3){animation-delay:.4s}
 @keyframes hop{to{translate:0 -9px;scale:1.2}}
+header h1{font-size:30px}
+.row.bar{gap:8px}.row.bar button{background:#fff;color:var(--ink);box-shadow:0 3px 10px #35304f33;min-width:44px;min-height:44px;padding:0 14px}
+.row.bar [aria-label="Delete category"]{color:#c8324a}
+.night .row.bar button{background:#453d5c;color:#fff}.night .row.bar [aria-label="Delete category"]{color:#ff8fa0}
+#fab{position:fixed;right:max(18px,calc(50vw - 222px));bottom:calc(env(safe-area-inset-bottom) + 92px);z-index:5;background:var(--v);color:#fff;min-height:52px;padding:0 22px;box-shadow:0 8px 20px #35304f55}
+body.edit main{padding-bottom:180px}
+.msg{width:fit-content;max-width:85%;background:#fff;border-radius:20px;padding:10px 14px;margin-bottom:8px;overflow-wrap:anywhere;box-shadow:0 2px 6px #35304f14}
+.msg.mine{margin-left:auto;background:#e8dbff}.msg small{display:block;opacity:.6}
+.msg button,#suggest button{display:block;min-height:36px;margin-top:6px;background:#ffe9a8;color:#35304f;text-align:start}
+.night .msg{background:#342d45}.night .msg.mine{background:#4a4280}
+#composer{position:fixed;left:12px;right:12px;max-width:456px;margin:auto;bottom:calc(env(safe-area-inset-bottom) + 90px);display:flex;flex-wrap:wrap;gap:8px;z-index:5}
+#composer input{flex:1;width:auto;margin:0;box-shadow:0 4px 14px #35304f26}#suggest{width:100%;max-height:40vh;overflow:auto}
+body.typing nav{display:none!important}body.typing #composer{bottom:8px}
+.chatlog{padding-bottom:70px}.dot{position:absolute;top:8px;right:12px;width:10px;height:10px;border-radius:50%;background:#ff5d73}
 </style>
 </head>
 <body>
@@ -91,6 +105,7 @@ body nav button.active,.night nav button.active{background:transparent;box-shado
 <button id="go">Log in</button><p id="err"></p></section>
 <section id="app"></section>
 </main>
+<button id="fab" hidden>+ Add an Idea</button>
 <nav id="nav" hidden></nav>
 <dialog><textarea id="text" rows="3" dir="auto"></textarea>
 <div id="linkbox"><input id="link" type="url" placeholder="Link (optional)"></div>
@@ -111,7 +126,7 @@ const auth = A.getAuth(app);
 const db = S.initializeFirestore(app, { localCache: S.persistentLocalCache() });
 
 const $ = id => document.getElementById(id);
-const data = { nodes: [], ideas: [], comments: [] };
+const data = { nodes: [], ideas: [], comments: [], messages: [] };
 const open = new Set();
 let edit = false, me = '', stops = [], timer;
 const here = () => location.hash.slice(1) || 'root';
@@ -378,18 +393,56 @@ function results() {
     ...liveIdeas().filter(i => has(i.text) || has(i.url) || data.comments.some(c => c.ideaId === i.id && has(c.text))).map(i => card(i, true))];
 }
 
-let lastX = null;
+let lastX = null, flash = '', picked = [], sent = 0;
+const label = i => (i.text || i.url).slice(0, 40);
+const chatSeen = () => Number(localStorage.getItem('chat-' + me) || 0);
+const chatlog = el('div', { className: 'chatlog' }), suggest = el('div', { id: 'suggest' });
+const say = el('input', { placeholder: 'Message, @ to mention an idea', dir: 'auto',
+  onfocus: () => document.body.classList.add('typing'), onblur: () => document.body.classList.remove('typing'),
+  onkeydown: e => { if (e.key === 'Enter') send(); },
+  oninput: () => {
+    const q = say.value.match(/@([^@]*)$/)?.[1];
+    suggest.replaceChildren(...(q === undefined ? [] : liveIdeas().filter(i => label(i).toLowerCase().includes(q.toLowerCase())).slice(-6).map(i => keep(el('button', { textContent: label(i), onclick: () => {
+      say.value = say.value.replace(/@[^@]*$/, '@' + label(i) + ' ');
+      picked.push(i.id); suggest.replaceChildren(); say.focus();
+    } })))));
+  } });
+function keep(b) { b.onpointerdown = e => e.preventDefault(); return b; }
+function send() {
+  const text = say.value.trim();
+  if (!text) return;
+  const mentions = [...new Set(picked)].filter(id => { const i = data.ideas.find(x => x.id === id); return i && text.includes('@' + label(i)); });
+  create('messages', { text, mentions });
+  say.value = ''; picked = []; suggest.replaceChildren();
+}
+const composer = el('div', { id: 'composer' }, suggest, say, keep(el('button', { textContent: 'Send', onclick: send })));
+function jump(i) { flash = i.id; open.clear(); location.hash = i.nodeId === 'root' ? '' : i.nodeId; }
+function drawChat() {
+  const list = byTime(data.messages);
+  chatlog.replaceChildren(...list.map(m => el('div', { className: 'msg' + (m.createdBy === me ? ' mine' : ''), dir: 'auto' },
+    el('small', { textContent: (NAMES[m.createdBy] || m.createdBy) + ' · ' + new Date(m.createdAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) }),
+    el('div', { textContent: m.text }),
+    ...(m.mentions || []).map(id => {
+      const i = liveIdeas().find(x => x.id === id);
+      return el('button', { textContent: i ? '💡 ' + label(i) : 'Deleted idea', disabled: !i, onclick: () => jump(i) });
+    }))));
+  if (!list.length) chatlog.append(empty('Say hello. Type @ to mention an idea.'));
+  if (!document.hidden) localStorage.setItem('chat-' + me, Date.now());
+  const last = list.at(-1)?.createdAt || 1;
+  if (last !== sent) { sent = last; setTimeout(() => scrollTo(0, document.body.scrollHeight), 80); }
+}
 function render() {
-  const id = here(), page = ['new', 'search', 'trash'].includes(id) ? id : '', node = !page && nodeOf(id);
+  const id = here(), page = ['new', 'search', 'trash', 'chat'].includes(id) ? id : '', node = !page && nodeOf(id);
   const up = () => node && zoomBack(node);
   document.body.classList.toggle('edit', edit);
   document.body.classList.toggle('night', isNight());
   const bg = backdrop(node?.pattern);
   Object.assign(document.body.style, { backgroundColor: !isNight() && node?.color ? tint(node.color) : '', backgroundImage: bg[0], backgroundSize: bg[1] });
   const h = new Date().getHours(), hello = `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${NAMES[me] || me}`;
-  const title = { new: 'New for you', search: 'Search', trash: 'Trash' }[page] || (node ? node.title : hello);
+  const title = { new: 'New for you', search: 'Search', trash: 'Trash', chat: 'Chat' }[page] || (node ? node.title : hello);
   let body = [];
-  if (page === 'new') body = news().length ? news().map(i => card(i, true)) : [empty('You are all caught up.')];
+  if (page === 'chat') body = [chatlog, composer];
+  else if (page === 'new') body = news().length ? news().map(i => card(i, true)) : [empty('You are all caught up.')];
   else if (page === 'search') {
     const out = el('div', {}, ...results());
     body = [el('input', { placeholder: 'Search ideas, comments, categories', value: query, dir: 'auto', oninput: e => { query = e.target.value; out.replaceChildren(...results()); } }), out];
@@ -404,7 +457,7 @@ function render() {
       !node && drawing(),
       !node && count && el('button', { className: 'gift', onclick: e => { const g = e.currentTarget; burst(g, ['#ff8a75', '#605aa6', '#ffd45c']); g.animate([{ scale: 1 }, { scale: 1.15, rotate: '4deg' }, { scale: 0, opacity: 0 }], 600).onfinish = () => location.hash = 'new'; } }, el('span', { textContent: '🎁' }), count + ' new for you'),
       node && el('p', { textContent: path(id) }),
-      edit && el('div', { className: 'row' },
+      edit && el('div', { className: 'row bar' },
         el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: '⭐' }); if (v) create('nodes', { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern, parentId: id }); } }),
         node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || '⭐', color: node.color || '', pattern: node.pattern || 'plain' }); if (v) update('nodes', id, { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern }); }),
         node && btn('move', 'Move category', async () => { const to = await choose(node.parentId, id); if (to) update('nodes', id, { parentId: to, order: Date.now() }); }),
@@ -415,11 +468,13 @@ function render() {
       sortable(el('div', {}, ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))), 'ideas')
     ];
   }
-  $('app').replaceChildren(el('header', {},
+  if (!(page === 'chat' && composer.isConnected)) $('app').replaceChildren(el('header', {},
+    page === 'trash' && btn('back', 'Back', () => location.hash = ''),
     node && btn('back', 'Back', up),
     el('h1', { textContent: title, dir: 'auto' }),
-    btn(edit ? 'pen' : 'lock', edit ? 'Editing, tap to lock' : 'View mode, tap to edit', () => { edit = !edit; render(); $('app').querySelector('header > :last-child').classList.add('swing'); }, edit ? 'round on' : 'round'),
-    !node && !page && el('button', { className: 'round', ariaLabel: 'Night mode', textContent: isNight() ? '☀️' : '🌙', onclick: () => { localStorage.setItem('night', isNight() ? '0' : '1'); render(); } })),
+    page !== 'chat' && btn(edit ? 'pen' : 'lock', edit ? 'Editing, tap to lock' : 'View mode, tap to edit', () => { edit = !edit; render(); $('app').querySelector('header > :last-child').classList.add('swing'); }, edit ? 'round on' : 'round'),
+    !node && !page && el('button', { className: 'round', ariaLabel: 'Night mode', textContent: isNight() ? '☀️' : '🌙', onclick: () => { localStorage.setItem('night', isNight() ? '0' : '1'); render(); } }),
+    !node && !page && btn('trash', 'Trash', () => location.hash = 'trash')),
     ...body.filter(Boolean));
   const tab = (name, label, hash) => {
     const active = (page || '') === hash;
@@ -429,8 +484,12 @@ function render() {
     return b;
   };
   $('nav').replaceChildren(...[tab('home', 'Home', ''), tab('bell', 'New', 'new'),
-    edit && !page && btn('plus', 'Add idea', async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); }, 'plus'),
-    tab('search', 'Search', 'search'), tab('trash', 'Trash', 'trash')].filter(Boolean));
+        tab('chat', 'Chat', 'chat'), tab('search', 'Search', 'search')]);
+  if (data.messages.some(m => m.createdBy !== me && m.createdAt > chatSeen()) && page !== 'chat') $('nav').querySelector('[data-hash="chat"]').append(el('i', { className: 'dot' }));
+  $('fab').hidden = !(edit && !page);
+  $('fab').onclick = async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); };
+  if (page === 'chat') drawChat(); else { sent = 0; document.body.classList.remove('typing'); }
+  if (flash) setTimeout(() => { const c = $('app').querySelector(`.card[data-id="${flash}"]`); if (c) { flash = ''; c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.animate([{ boxShadow: '0 0 0 0 #ffd45c' }, { boxShadow: '0 0 0 10px #ffd45c' }, { boxShadow: '0 0 0 0 #ffd45c' }], { duration: 800, iterations: 3 }); } }, 120);
   const on = $('nav').querySelector('.active'), lens = el('i', { id: 'lens', hidden: !on });
   $('nav').prepend(lens);
   if (on) {
@@ -494,10 +553,11 @@ A.onAuthStateChanged(auth, user => {
   stops.forEach(stop => stop());
   $('login').hidden = !!user;
   $('app').hidden = document.querySelector('nav').hidden = !user;
+  if (!user) $('fab').hidden = true;
   if (!user) return;
   me = user.email.split('@')[0];
   enter();
-  stops = Object.keys(data).map(col => S.onSnapshot(S.collection(db, col),
+  stops = Object.keys(data).map(col => S.onSnapshot(col === 'messages' ? S.query(S.collection(db, col), S.orderBy('createdAt', 'desc'), S.limit(100)) : S.collection(db, col),
     snap => { data[col] = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
     e => alert('Could not load: ' + e.message)));
 });
