@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Mohaya">
 <title>Mohaya</title>
@@ -49,9 +49,16 @@ dialog[open]{animation:rise .35s}#login h1{animation:pulse 1.4s infinite alterna
 @media(prefers-reduced-motion:reduce){*{animation:none!important}}
 dialog{width:min(92vw,420px);border:0;border-radius:26px;background:#fff9f1;padding:18px}
 [hidden]{display:none!important}
+html{touch-action:pan-x pan-y}body{overscroll-behavior-y:contain}
+.row{gap:2px}.row button,.row .btn{background:transparent;min-height:40px;min-width:40px;padding:0 8px;color:#77718f}
+.row .on{background:#cff3df;color:var(--ink)}.row small{margin-right:auto}.row svg{width:20px;height:20px}
+.icons{grid-template-columns:repeat(6,1fr);max-height:230px;overflow:auto}.icons button{padding:0;font-size:24px}.icons input{grid-column:1/-1;margin:0}
+.tile .emoji{font-size:42px;line-height:1}
+#pull{position:fixed;top:env(safe-area-inset-top);left:0;right:0;text-align:center;font-weight:800;pointer-events:none}
 </style>
 </head>
 <body>
+<div id="pull"></div>
 <main>
 <section id="login" hidden><h1>Mohaya</h1>
 <input id="user" placeholder="Username" autocapitalize="none" autocomplete="username">
@@ -64,6 +71,7 @@ dialog{width:min(92vw,420px);border:0;border-radius:26px;background:#fff9f1;padd
 <div id="linkbox"><input id="link" type="url" placeholder="Link (optional)"></div>
 <div id="icons" class="icons"></div>
 <div class="row"><button id="paste">Paste link</button><button id="save">Save</button><button id="cancel">Cancel</button></div></dialog>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.2/Sortable.min.js"></script>
 <script type="module">
 const F = 'https://www.gstatic.com/firebasejs/11.0.2/firebase-';
 const { initializeApp } = await import(F + 'app.js');
@@ -92,7 +100,9 @@ const fail = e => alert('Could not save: ' + e.message);
 const create = (col, o) => S.addDoc(S.collection(db, col), { ...o, createdBy: me, createdAt: Date.now() }).catch(fail);
 const update = (col, id, o) => S.updateDoc(S.doc(db, col, id), o).catch(fail);
 
+const EMOJI = '⭐ ❤️ 💍 👰 🏠 🛋️ 🛏️ 🍳 🍔 🍕 🍰 ☕ ✈️ 🏖️ 🏔️ 🗺️ 🚗 🏨 🎬 🎵 🎮 📚 🎨 📷 🎁 🎉 🛍️ 👗 👟 💄 💰 💼 🎓 💪 ⚽ 🧘 🐱 🐶 🌸 🌿 👶 🕌 💡 📝 📌 🔧 💻 📱'.split(' ');
 const ICONS = {
+  play: 'M8 5l11 7-11 7z', open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', move: 'M3 6h6l2 2h10v11H3zM9 13h6M13 11l2 2-2 2',
   star: 'M12 3l2.7 5.8 6.3.8-4.600 4.300 1.200 6.100-5.600-3.100-5.600 3.100 1.200-6.100L3 9.600l6.300-.8z',
   heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
   home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z', travel: 'M3 13l18-9-6 17-3-7z',
@@ -116,7 +126,9 @@ function ask({ title = '', url = '', pick = '' } = {}) {
   $('text').placeholder = pick ? 'Category name' : 'Title or context';
   $('linkbox').hidden = $('paste').hidden = !!pick;
   $('icons').hidden = !pick;
-  const draw = () => $('icons').replaceChildren(...Object.keys(ICONS).slice(0, 10).map(k => btn(k, k, () => { pick = k; draw(); }, k === pick ? 'round on' : 'round')));
+  const draw = () => $('icons').replaceChildren(
+    ...EMOJI.map(k => el('button', { textContent: k, className: k === pick ? 'on' : '', onclick: () => { pick = k; draw(); } })),
+    el('input', { placeholder: 'Or type any emoji', value: EMOJI.includes(pick) || ICONS[pick] ? '' : pick, oninput: e => pick = e.target.value.trim() || '⭐' }));
   if (pick) draw();
   d.showModal();
   return new Promise(done => {
@@ -157,7 +169,24 @@ async function resolve(link) {
 const toIdea = async v => ({ text: v.title, url: /^https?:\/\//.test(v.url) ? await resolve(v.url) : '' });
 const talk = new Set(), drafts = {};
 let query = '';
-const byTime = list => [...list].sort((a, b) => a.createdAt - b.createdAt);
+const byTime = list => [...list].sort((a, b) => (a.order ?? a.createdAt) - (b.order ?? b.createdAt));
+function choose(current, skip) {
+  const d = el('dialog', {});
+  const close = () => { d.close(); d.remove(); };
+  return new Promise(done => {
+    const item = id => el('button', { textContent: path(id), disabled: id === current, onclick: () => { close(); done(id); } });
+    d.append(el('b', { textContent: 'Move to' }), el('div', { style: 'display:grid;gap:8px;margin:12px 0;max-height:50vh;overflow:auto' },
+      ...['root', ...data.nodes.filter(n => alive(n.id) && !(skip && inside(n.id, skip))).map(n => n.id)].map(item)),
+      el('button', { textContent: 'Cancel', onclick: () => { close(); done(null); } }));
+    document.body.append(d);
+    d.showModal();
+  });
+}
+function sortable(box, col) {
+  if (edit) Sortable.create(box, { delay: 250, delayOnTouchOnly: true, animation: 200, filter: col === 'ideas' ? 'button,a,input' : '', preventOnFilter: false,
+    onEnd: () => { const batch = S.writeBatch(db); [...box.children].forEach((c, k) => batch.update(S.doc(db, col, c.dataset.id), { order: k })); batch.commit().catch(fail); } });
+  return box;
+}
 const nodeOf = id => data.nodes.find(n => n.id === id);
 const alive = id => id === 'root' || (!!nodeOf(id) && !nodeOf(id).deletedAt && alive(nodeOf(id).parentId));
 const path = id => id === 'root' || !nodeOf(id) ? 'Home' : path(nodeOf(id).parentId) + ' › ' + nodeOf(id).title;
@@ -181,30 +210,33 @@ const toggle = (set, id) => { set.has(id) ? set.delete(id) : set.add(id); render
 function card(i, showPath) {
   const src = i.url && embed(i.url);
   const notes = byTime(data.comments.filter(c => c.ideaId === i.id));
-  const loves = Object.keys(i.reactions || {});
   const done = btn('check', 'Done', () => { if (!i.doneAt) burst(done, ['#ff8a75', '#605aa6', '#ffd45c', '#5fcf97']); update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me }); }, i.doneAt ? 'round on' : 'round');
-  const love = btn('heart', 'React', () => { if (!loves.includes(me)) burst(love, ['#ff8a75', '#ffb3c7']); update('ideas', i.id, { ['reactions.' + me]: loves.includes(me) ? S.deleteField() : true }); }, loves.includes(me) ? 'round loved' : 'round');
   const box = el('input', { placeholder: 'Write a comment, then press return', dir: 'auto', value: drafts[i.id] || '', oninput: () => drafts[i.id] = box.value,
     onkeydown: e => { if (e.key === 'Enter' && box.value.trim()) { create('comments', { ideaId: i.id, text: box.value.trim() }); delete drafts[i.id]; box.value = ''; } } });
-  return el('div', { className: 'card' + (i.doneAt ? ' done' : ''), dir: 'auto' },
+  const view = el('div', { className: 'card' + (i.doneAt ? ' done' : ''), dir: 'auto' },
     showPath && el('small', { textContent: path(i.nodeId) }),
     el('div', { textContent: i.text || i.url }),
     src && open.has(i.id) && el('iframe', { src, allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }),
     el('div', { className: 'row' },
-      el('small', { textContent: (NAMES[i.createdBy] || i.createdBy) + (loves.length > 1 ? ' · loved by both' : '') }), done, love,
-      btn('chat', 'Comments', () => toggle(talk, i.id), 'round'), el('small', { textContent: notes.length || '' }),
-      src && el('button', { textContent: open.has(i.id) ? 'Hide' : 'Preview', onclick: () => toggle(open, i.id) }),
-      i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', textContent: 'Open in app' }),
+      el('small', { textContent: NAMES[i.createdBy] || i.createdBy }),
+      src && btn('play', 'Preview', () => toggle(open, i.id), open.has(i.id) ? 'round on' : 'round'),
+      i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', ariaLabel: 'Open in app' }, icon('open')),
+      btn('chat', 'Comments', () => toggle(talk, i.id), 'round'), el('span', { textContent: notes.length || '' }), done,
       edit && btn('pen', 'Edit', async () => { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }),
+      edit && btn('move', 'Move', async () => { const to = await choose(i.nodeId); if (to) update('ideas', i.id, { nodeId: to, order: Date.now() }); }),
       edit && btn('trash', 'Delete', () => confirm('Delete this idea?') && update('ideas', i.id, { deletedAt: Date.now() }))),
     talk.has(i.id) && el('div', {}, ...notes.map(c => el('p', { dir: 'auto', textContent: (NAMES[c.createdBy] || c.createdBy) + ': ' + c.text })), box));
+  view.dataset.id = i.id;
+  return view;
 }
 
 function tile(n, k) {
   const tints = ['#ffd3e3', '#cff3df', '#e8dbff', '#ffd9cc', '#ffe9a8'];
-  return el('button', { className: 'tile', dir: 'auto', style: 'background:' + tints[k % 5], onclick: () => location.hash = n.id },
-    icon(n.icon), el('span', { textContent: n.title }),
+  const view = el('button', { className: 'tile', dir: 'auto', style: 'background:' + tints[k % 5], onclick: () => location.hash = n.id },
+    ICONS[n.icon] || !n.icon ? icon(n.icon) : el('span', { className: 'emoji', textContent: n.icon }), el('span', { textContent: n.title }),
     news().some(i => inside(i.nodeId, n.id)) && el('span', { className: 'badge', textContent: 'New' }));
+  view.dataset.id = n.id;
+  return view;
 }
 
 function results() {
@@ -235,12 +267,13 @@ function render() {
       !node && count && el('div', { className: 'hero', textContent: count + ' new from your favorite person', onclick: () => location.hash = 'new' }),
       node && el('p', { textContent: path(id) }),
       edit && el('div', { className: 'row' },
-        el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: 'star' }); if (v) create('nodes', { title: v.title, icon: v.icon, parentId: id }); } }),
-        node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || 'star' }); if (v) update('nodes', id, { title: v.title, icon: v.icon }); }),
+        el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: '⭐' }); if (v) create('nodes', { title: v.title, icon: v.icon, parentId: id }); } }),
+        node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || '⭐' }); if (v) update('nodes', id, { title: v.title, icon: v.icon }); }),
+        node && btn('move', 'Move category', async () => { const to = await choose(node.parentId, id); if (to) update('nodes', id, { parentId: to, order: Date.now() }); }),
         node && btn('trash', 'Delete category', () => { if (confirm('Delete this category and everything in it?')) { update('nodes', id, { deletedAt: Date.now() }); up(); } })),
       el('p'),
-      el('div', { className: 'grid' }, ...byTime(data.nodes.filter(n => n.parentId === id && !n.deletedAt)).map(tile)),
-      ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))
+      sortable(el('div', { className: 'grid' }, ...byTime(data.nodes.filter(n => n.parentId === id && !n.deletedAt)).map(tile)), 'nodes'),
+      sortable(el('div', {}, ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))), 'ideas')
     ];
   }
   $('app').replaceChildren(el('header', {},
@@ -272,6 +305,13 @@ document.addEventListener('pointerdown', () => {
   clearTimeout(timer);
   timer = setTimeout(() => { if (edit) { edit = false; render(); } }, 180000);
 });
+
+let startY = null, pulled = 0;
+addEventListener('touchstart', e => { pulled = 0; startY = !edit && scrollY <= 0 && !document.querySelector('dialog[open]') && !e.target.closest('iframe,textarea,input') ? e.touches[0].clientY : null; }, { passive: true });
+addEventListener('touchmove', e => { if (startY === null) return; pulled = e.touches[0].clientY - startY; $('pull').textContent = pulled > 90 ? 'Release to refresh' : pulled > 30 ? 'Pull to refresh' : ''; }, { passive: true });
+addEventListener('touchend', () => { $('pull').textContent = ''; if (startY !== null && pulled > 90) location.reload(); startY = null; });
+addEventListener('gesturestart', e => e.preventDefault());
+navigator.serviceWorker?.register('sw.js');
 
 $('go').onclick = () => A.signInWithEmailAndPassword(auth, $('user').value.trim().toLowerCase() + DOMAIN, $('pass').value)
   .catch(() => $('err').textContent = 'Wrong username or password.');
