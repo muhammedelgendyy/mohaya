@@ -93,6 +93,15 @@ body.edit main{padding-bottom:180px}
 #composer input{flex:1;width:auto;margin:0;box-shadow:0 4px 14px #35304f26}#suggest{width:100%;max-height:40vh;overflow:auto}
 body.typing nav{display:none!important}body.typing #composer{bottom:8px}
 .chatlog{padding-bottom:70px}.dot{position:absolute;top:8px;right:12px;width:10px;height:10px;border-radius:50%;background:#ff5d73}
+.line{display:flex;gap:6px;align-items:flex-end;margin-bottom:8px}.line.mine{flex-direction:row-reverse}
+.line .msg,.line .msg.mine{margin:0;max-width:78%;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:pan-y;transition:translate .2s}
+.line>.av,.gap{width:30px;height:30px;flex:none}.day{text-align:center;font-size:13px;opacity:.6;margin:12px 0}
+.quote{border-inline-start:3px solid var(--v);padding-inline-start:8px;font-size:13px;opacity:.75}
+.msg iframe{width:240px;max-width:100%;height:420px}.msg .thumb{width:220px;max-width:100%;height:130px}
+#context{width:100%;display:flex;justify-content:space-between;align-items:center;background:#ffe9a8;color:#35304f;border-radius:18px;padding:0 4px 0 14px;overflow:hidden;white-space:nowrap}
+#pinned,#down{position:fixed;z-index:5}#pinned{top:calc(env(safe-area-inset-top) + 68px);left:18px;right:18px;max-width:444px;margin:auto;background:#ffe9a8;color:#35304f;overflow:hidden;white-space:nowrap;justify-content:flex-start}
+#down{right:18px;bottom:calc(env(safe-area-inset-bottom) + 150px);box-shadow:0 4px 14px #35304f40}
+.sheet button{margin:4px}
 </style>
 </head>
 <body>
@@ -126,7 +135,7 @@ const auth = A.getAuth(app);
 const db = S.initializeFirestore(app, { localCache: S.persistentLocalCache() });
 
 const $ = id => document.getElementById(id);
-const data = { nodes: [], ideas: [], comments: [], messages: [] };
+const data = { nodes: [], ideas: [], comments: [], messages: [], reads: [] };
 const open = new Set();
 let edit = false, me = '', stops = [], timer;
 const here = () => location.hash.slice(1) || 'root';
@@ -315,12 +324,12 @@ const toIdea = async v => ({ text: v.title, url: /^https?:\/\//.test(v.url) ? aw
 const talk = new Set(), drafts = {};
 let query = '';
 const byTime = list => [...list].sort((a, b) => (a.order ?? a.createdAt) - (b.order ?? b.createdAt));
-function choose(current, skip) {
+function choose(current, skip, heading = 'Move to') {
   const d = el('dialog', {});
   const close = () => { d.close(); d.remove(); };
   return new Promise(done => {
     const item = id => el('button', { textContent: path(id), disabled: id === current, onclick: () => { close(); done(id); } });
-    d.append(el('b', { textContent: 'Move to' }), el('div', { style: 'display:grid;gap:8px;margin:12px 0;max-height:50vh;overflow:auto' },
+    d.append(el('b', { textContent: heading }), el('div', { style: 'display:grid;gap:8px;margin:12px 0;max-height:50vh;overflow:auto' },
       ...['root', ...data.nodes.filter(n => alive(n.id) && !(skip && inside(n.id, skip))).map(n => n.id)].map(item)),
       el('button', { textContent: 'Cancel', onclick: () => { close(); done(null); } }));
     document.body.append(d);
@@ -395,8 +404,13 @@ function results() {
 
 let lastX = null, flash = '', picked = [], sent = 0;
 const label = i => (i.text || i.url).slice(0, 40);
-const chatSeen = () => Number(localStorage.getItem('chat-' + me) || 0);
-const chatlog = el('div', { className: 'chatlog' }), suggest = el('div', { id: 'suggest' });
+let replying = null, editing = null;
+const readAt = who => data.reads.find(r => r.id === who)?.at || 0;
+const msgOf = id => data.messages.find(m => m.id === id);
+const short = m => !m || m.deletedAt ? 'Message deleted' : m.text.slice(0, 50);
+const nearBottom = () => innerHeight + scrollY > document.body.scrollHeight - 160;
+const toBottom = () => scrollTo(0, document.body.scrollHeight);
+const chatlog = el('div', { className: 'chatlog' }), suggest = el('div', { id: 'suggest' }), context = el('div', { id: 'context', hidden: true });
 const say = el('input', { placeholder: 'Message, @ to mention an idea', dir: 'auto',
   onfocus: () => document.body.classList.add('typing'), onblur: () => document.body.classList.remove('typing'),
   onkeydown: e => { if (e.key === 'Enter') send(); },
@@ -408,28 +422,115 @@ const say = el('input', { placeholder: 'Message, @ to mention an idea', dir: 'au
     } })))));
   } });
 function keep(b) { b.onpointerdown = e => e.preventDefault(); return b; }
-function send() {
+function compose(reply, change) {
+  if (editing && !change) say.value = '';
+  replying = reply; editing = change;
+  const m = change || reply;
+  context.hidden = !m;
+  if (change) { say.value = change.text; picked = [...(change.mentions || [])]; }
+  if (m) {
+    context.replaceChildren(el('span', { textContent: (change ? 'Editing: ' : 'Replying to: ') + short(m) }),
+      keep(el('button', { textContent: '✕', ariaLabel: 'Cancel', onclick: () => compose(null, null) })));
+    say.focus();
+  }
+}
+async function send() {
   const text = say.value.trim();
   if (!text) return;
   const mentions = [...new Set(picked)].filter(id => { const i = data.ideas.find(x => x.id === id); return i && text.includes('@' + label(i)); });
-  create('messages', { text, mentions });
-  say.value = ''; picked = []; suggest.replaceChildren();
+  const change = editing, replyTo = replying?.id || null;
+  say.value = ''; picked = []; suggest.replaceChildren(); compose(null, null);
+  const link = text.match(/https?:\/\/\S+/)?.[0];
+  const url = link ? await resolve(link) : '';
+  if (change) update('messages', change.id, { text, mentions, url, editedAt: Date.now() });
+  else create('messages', { text, mentions, url, replyTo });
 }
-const composer = el('div', { id: 'composer' }, suggest, say, keep(el('button', { textContent: 'Send', onclick: send })));
+const composer = el('div', { id: 'composer', hidden: true }, suggest, context, say, keep(el('button', { textContent: 'Send', onclick: send })));
+const pinned = el('button', { id: 'pinned', hidden: true }), down = el('button', { id: 'down', textContent: '↓', ariaLabel: 'Newest message', hidden: true, onclick: toBottom });
+document.body.append(composer, pinned, down);
+addEventListener('scroll', () => { down.hidden = composer.hidden || nearBottom(); }, { passive: true });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !composer.hidden) drawChat(); });
 function jump(i) { flash = i.id; open.clear(); location.hash = i.nodeId === 'root' ? '' : i.nodeId; }
+const show = id => chatlog.querySelector(`[data-id="${id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+const setPin = m => S.setDoc(S.doc(db, 'reads', 'pin'), m ? { msg: m.id, text: m.text } : { msg: '', text: '' }).catch(fail);
+async function saveIdea(m) {
+  const nodeId = await choose(undefined, null, 'Save idea in');
+  if (!nodeId) return;
+  const title = m.text.replace(/https?:\/\/\S+/, '').trim() || m.url;
+  create('ideas', { nodeId, ...await toIdea({ title, url: m.url || '' }) });
+  location.hash = nodeId === 'root' ? '' : nodeId;
+}
+function menu(m) {
+  const d = el('dialog', { className: 'sheet' });
+  const close = () => { d.close(); d.remove(); };
+  const act = (textContent, fn) => el('button', { textContent, onclick: () => { close(); fn(); } });
+  const mine = m.createdBy === me, isPinned = data.reads.find(r => r.id === 'pin')?.msg === m.id;
+  d.append(
+    el('div', {}, ...['❤️', '😂', '😍', '👍', '😮', '😢'].map(x => act(x, () => update('messages', m.id, { ['reactions.' + me]: m.reactions?.[me] === x ? S.deleteField() : x })))),
+    el('div', {}, ...[
+      act('Reply', () => compose(m, null)), act('Copy', () => navigator.clipboard.writeText(m.text)),
+      act(isPinned ? 'Unpin' : 'Pin', () => setPin(isPinned ? null : m)), act('Save as idea', () => saveIdea(m)),
+      mine && act('Edit', () => compose(null, m)),
+      mine && act('Delete', () => { if (confirm('Delete this message?')) { update('messages', m.id, { text: '', url: '', mentions: [], deletedAt: Date.now() }); if (isPinned) setPin(null); } }),
+      act('Cancel', () => {})].filter(Boolean)));
+  d.oncancel = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+}
+function gestures(box, m) {
+  let timer, x, y, dx = 0;
+  const stop = () => clearTimeout(timer);
+  box.oncontextmenu = e => e.preventDefault();
+  box.ontouchstart = e => { dx = 0; x = e.touches[0].clientX; y = e.touches[0].clientY; timer = setTimeout(() => menu(m), 500); };
+  box.ontouchmove = e => {
+    const mx = e.touches[0].clientX - x, my = e.touches[0].clientY - y;
+    if (Math.hypot(mx, my) > 8) stop();
+    if (mx > 0 && mx > Math.abs(my) * 1.5) { dx = Math.min(mx, 90); box.style.translate = dx + 'px'; }
+  };
+  box.ontouchend = box.ontouchcancel = () => { stop(); box.style.translate = ''; if (dx > 60) compose(m, null); dx = 0; };
+  box.ondblclick = () => menu(m);
+}
+function dayName(t) {
+  const d = new Date(t).toDateString();
+  if (d === new Date().toDateString()) return 'Today';
+  if (d === new Date(Date.now() - 864e5).toDateString()) return 'Yesterday';
+  return new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+}
 function drawChat() {
-  const list = byTime(data.messages);
-  chatlog.replaceChildren(...list.map(m => el('div', { className: 'msg' + (m.createdBy === me ? ' mine' : ''), dir: 'auto' },
-    el('small', { textContent: (NAMES[m.createdBy] || m.createdBy) + ' · ' + new Date(m.createdAt).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' }) }),
-    el('div', { textContent: m.text }),
-    ...(m.mentions || []).map(id => {
-      const i = liveIdeas().find(x => x.id === id);
-      return el('button', { textContent: i ? '💡 ' + label(i) : 'Deleted idea', disabled: !i, onclick: () => jump(i) });
-    }))));
+  const list = byTime(data.messages), stick = nearBottom(), y = scrollY;
+  const other = Object.keys(NAMES).find(k => k !== me);
+  const day = m => m && new Date(m.createdAt).toDateString();
+  chatlog.replaceChildren(...list.flatMap((m, k) => {
+    const mine = m.createdBy === me, next = list[k + 1];
+    const last = !next || next.createdBy !== m.createdBy || day(next) !== day(m);
+    const faces = Object.values(m.reactions || {});
+    const box = el('div', { className: 'msg' + (mine ? ' mine' : ''), dir: 'auto' },
+      m.replyTo && el('div', { className: 'quote', textContent: short(msgOf(m.replyTo)), onclick: () => show(m.replyTo) }),
+      el('div', { textContent: m.deletedAt ? 'Message deleted' : m.text }),
+      m.url && embed(m.url) && (open.has(m.id) ? el('iframe', { src: embed(m.url), allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }) : thumb(m)),
+      m.url && el('a', { href: m.url, target: '_blank', rel: 'noopener', textContent: 'Open in app' }),
+      ...(m.mentions || []).map(id => {
+        const i = liveIdeas().find(x => x.id === id);
+        return el('button', { textContent: i ? '💡 ' + label(i) : 'Deleted idea', disabled: !i, onclick: () => jump(i) });
+      }),
+      el('small', { textContent: [faces.join(''), new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }), m.editedAt && !m.deletedAt && 'edited', mine && (readAt(other) >= m.createdAt ? '✓✓ Seen' : '✓')].filter(Boolean).join('  ') }));
+    box.dataset.id = m.id;
+    if (!m.deletedAt) gestures(box, m);
+    return [day(list[k - 1]) !== day(m) && el('div', { className: 'day', textContent: dayName(m.createdAt) }),
+      el('div', { className: 'line' + (mine ? ' mine' : '') }, last ? avatar(m.createdBy) : el('span', { className: 'gap' }), box)].filter(Boolean);
+  }));
   if (!list.length) chatlog.append(empty('Say hello. Type @ to mention an idea.'));
-  if (!document.hidden) localStorage.setItem('chat-' + me, Date.now());
-  const last = list.at(-1)?.createdAt || 1;
-  if (last !== sent) { sent = last; setTimeout(() => scrollTo(0, document.body.scrollHeight), 80); }
+  const pin = data.reads.find(r => r.id === 'pin');
+  pinned.hidden = !pin?.msg;
+  pinned.textContent = '📌 ' + (pin?.text || '');
+  pinned.onclick = () => show(pin.msg);
+  chatlog.style.paddingTop = pin?.msg ? '52px' : '';
+  const theirs = list.filter(m => m.createdBy !== me).at(-1)?.createdAt || 0;
+  if (!document.hidden && theirs > readAt(me)) S.setDoc(S.doc(db, 'reads', me), { at: theirs }).catch(fail);
+  const newest = list.at(-1), at = newest?.createdAt || 1;
+  const follow = at !== sent && (!sent || stick || newest?.createdBy === me);
+  sent = at;
+  requestAnimationFrame(() => { if (follow) toBottom(); else scrollTo(0, y); down.hidden = composer.hidden || nearBottom(); });
 }
 function render() {
   const id = here(), page = ['new', 'search', 'trash', 'chat'].includes(id) ? id : '', node = !page && nodeOf(id);
@@ -441,7 +542,7 @@ function render() {
   const h = new Date().getHours(), hello = `Good ${h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening'}, ${NAMES[me] || me}`;
   const title = { new: 'New for you', search: 'Search', trash: 'Trash', chat: 'Chat' }[page] || (node ? node.title : hello);
   let body = [];
-  if (page === 'chat') body = [chatlog, composer];
+  if (page === 'chat') body = [chatlog];
   else if (page === 'new') body = news().length ? news().map(i => card(i, true)) : [empty('You are all caught up.')];
   else if (page === 'search') {
     const out = el('div', {}, ...results());
@@ -468,7 +569,7 @@ function render() {
       sortable(el('div', {}, ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))), 'ideas')
     ];
   }
-  if (!(page === 'chat' && composer.isConnected)) $('app').replaceChildren(el('header', {},
+  if (!(page === 'chat' && chatlog.isConnected)) $('app').replaceChildren(el('header', {},
     page === 'trash' && btn('back', 'Back', () => location.hash = ''),
     node && btn('back', 'Back', up),
     el('h1', { textContent: title, dir: 'auto' }),
@@ -485,10 +586,11 @@ function render() {
   };
   $('nav').replaceChildren(...[tab('home', 'Home', ''), tab('bell', 'New', 'new'),
         tab('chat', 'Chat', 'chat'), tab('search', 'Search', 'search')]);
-  if (data.messages.some(m => m.createdBy !== me && m.createdAt > chatSeen()) && page !== 'chat') $('nav').querySelector('[data-hash="chat"]').append(el('i', { className: 'dot' }));
+  if (data.messages.some(m => m.createdBy !== me && m.createdAt > readAt(me)) && page !== 'chat') $('nav').querySelector('[data-hash="chat"]').append(el('i', { className: 'dot' }));
   $('fab').hidden = !(edit && !page);
   $('fab').onclick = async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); };
-  if (page === 'chat') drawChat(); else { sent = 0; document.body.classList.remove('typing'); }
+  composer.hidden = page !== 'chat';
+  if (page === 'chat') drawChat(); else { pinned.hidden = down.hidden = true; sent = 0; document.body.classList.remove('typing'); }
   if (flash) setTimeout(() => { const c = $('app').querySelector(`.card[data-id="${flash}"]`); if (c) { flash = ''; c.scrollIntoView({ block: 'center', behavior: 'smooth' }); c.animate([{ boxShadow: '0 0 0 0 #ffd45c' }, { boxShadow: '0 0 0 10px #ffd45c' }, { boxShadow: '0 0 0 0 #ffd45c' }], { duration: 800, iterations: 3 }); } }, 120);
   const on = $('nav').querySelector('.active'), lens = el('i', { id: 'lens', hidden: !on });
   $('nav').prepend(lens);
@@ -553,7 +655,7 @@ A.onAuthStateChanged(auth, user => {
   stops.forEach(stop => stop());
   $('login').hidden = !!user;
   $('app').hidden = document.querySelector('nav').hidden = !user;
-  if (!user) $('fab').hidden = true;
+  if (!user) { $('fab').hidden = composer.hidden = pinned.hidden = down.hidden = true; }
   if (!user) return;
   me = user.email.split('@')[0];
   enter();
