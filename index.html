@@ -102,6 +102,7 @@ body.typing nav{display:none!important}body.typing #composer{bottom:8px}
 #pinned,#down{position:fixed;z-index:5}#pinned{top:calc(env(safe-area-inset-top) + 68px);left:18px;right:18px;max-width:444px;margin:auto;background:#ffe9a8;color:#35304f;overflow:hidden;white-space:nowrap;justify-content:flex-start}
 #down{right:18px;bottom:calc(env(safe-area-inset-bottom) + 150px);box-shadow:0 4px 14px #35304f40}
 .sheet button{margin:4px}
+main{padding-bottom:180px}.tile,.card{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.card input{-webkit-user-select:text;user-select:text}
 </style>
 </head>
 <body>
@@ -151,6 +152,7 @@ const update = (col, id, o) => S.updateDoc(S.doc(db, col, id), o).catch(fail);
 
 const EMOJI = '⭐ ❤️ 💍 👰 🏠 🛋️ 🛏️ 🍳 🍔 🍕 🍰 ☕ ✈️ 🏖️ 🏔️ 🗺️ 🚗 🏨 🎬 🎵 🎮 📚 🎨 📷 🎁 🎉 🛍️ 👗 👟 💄 💰 💼 🎓 💪 ⚽ 🧘 🐱 🐶 🌸 🌿 👶 🕌 💡 📝 📌 🔧 💻 📱'.split(' ');
 const ICONS = {
+  arrange: 'M8 20V4M4 8l4-4 4 4M16 4v16M12 16l4 4 4-4',
   play: 'M8 5l11 7-11 7z', open: 'M14 4h6v6M20 4l-9 9M18 14v6H4V6h6', move: 'M3 6h6l2 2h10v11H3zM9 13h6M13 11l2 2-2 2',
   star: 'M12 3l2.7 5.8 6.3.8-4.600 4.300 1.200 6.100-5.600-3.100-5.600 3.100 1.200-6.100L3 9.600l6.300-.8z',
   heart: 'M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 9c0 6-8 11-8 11z',
@@ -198,19 +200,50 @@ function mark(i, from) {
   }
   update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me });
 }
+function actions(list) {
+  const d = el('dialog', { className: 'sheet' });
+  const close = () => { d.close(); d.remove(); };
+  d.append(...[...list, ['Cancel', () => {}]].map(([textContent, fn]) => el('button', { textContent, onclick: () => { close(); fn(); } })));
+  d.oncancel = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+}
+const ideaMenu = i => actions([
+  ['Edit', async () => { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }],
+  ['Move', async () => { const to = await choose(i.nodeId); if (to) update('ideas', i.id, { nodeId: to, order: Date.now() }); }],
+  ['Delete', () => remove('ideas', i.id)]]);
+const catMenu = n => actions([
+  ['Edit', async () => { const v = await ask({ title: n.title, pick: n.icon || '⭐', color: n.color || '', pattern: n.pattern || 'plain' }); if (v) update('nodes', n.id, { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern }); }],
+  ['Move', async () => { const to = await choose(n.parentId, n.id); if (to) update('nodes', n.id, { parentId: to, order: Date.now() }); }],
+  ['Delete', () => remove('nodes', n.id)]]);
+function hold(view, fn) {
+  let timer, x, y, fired;
+  const stop = () => clearTimeout(timer);
+  view.ontouchstart = e => { fired = false; x = e.touches[0].clientX; y = e.touches[0].clientY; if (!edit) timer = setTimeout(() => { fired = true; fn(); }, 500); };
+  view.ontouchmove = e => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 8) stop(); };
+  view.ontouchend = e => { stop(); if (fired) e.preventDefault(); };
+  view.ontouchcancel = stop;
+  view.oncontextmenu = e => { e.preventDefault(); stop(); if (!edit && !fired) fn(); };
+}
 function swipe(view, i) {
   let x, y, dx = 0;
-  view.ontouchstart = e => { dx = 0; x = e.target.closest('input,iframe') ? null : e.touches[0].clientX; y = e.touches[0].clientY; };
+  let timer, fired;
+  const stop = () => clearTimeout(timer);
+  view.oncontextmenu = e => { if (e.target.closest('input')) return; e.preventDefault(); stop(); if (!edit && !fired) ideaMenu(i); };
+  view.ontouchstart = e => { dx = 0; fired = false; if (!edit && !e.target.closest('button,a,input,iframe')) timer = setTimeout(() => { fired = true; x = null; ideaMenu(i); }, 500); x = edit || e.target.closest('input,iframe') ? null : e.touches[0].clientX; y = e.touches[0].clientY; };
   view.ontouchmove = e => {
+    if (Math.abs(e.touches[0].clientY - y) > 8 || (x !== null && Math.abs(e.touches[0].clientX - x) > 8)) stop();
     if (x === null) return;
     const mx = e.touches[0].clientX - x;
-    if (Math.abs(mx) > Math.abs(e.touches[0].clientY - y) * 1.5) { dx = mx; view.style.translate = (edit ? dx : Math.max(0, dx)) + 'px'; }
+    if (Math.abs(mx) > Math.abs(e.touches[0].clientY - y) * 1.5) { dx = mx; view.style.translate = dx + 'px'; }
   };
-  view.ontouchend = view.ontouchcancel = async () => {
+  view.ontouchend = view.ontouchcancel = async e => {
+    stop();
+    if (fired) e.preventDefault();
     view.style.translate = '';
     const moved = dx; dx = 0;
     if (moved > 90) mark(i, view);
-    else if (moved < -90 && edit) { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }
+    else if (moved < -90) { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }
   };
 }
 const thumbs = {};
@@ -377,9 +410,7 @@ function card(i, showPath) {
       src && btn('play', 'Preview', () => toggle(open, i.id), open.has(i.id) ? 'round on' : 'round'),
       i.url && el('a', { className: 'btn', href: i.url, target: '_blank', rel: 'noopener', ariaLabel: 'Open in app' }, icon('open')),
       btn('chat', 'Comments', () => toggle(talk, i.id), 'round'), el('span', { textContent: notes.length || '' }), done,
-      edit && btn('pen', 'Edit', async () => { const v = await ask({ title: i.text, url: i.url }); if (v) update('ideas', i.id, await toIdea(v)); }),
-      edit && btn('move', 'Move', async () => { const to = await choose(i.nodeId); if (to) update('ideas', i.id, { nodeId: to, order: Date.now() }); }),
-      edit && btn('trash', 'Delete', () => remove('ideas', i.id))),
+      ),
     talk.has(i.id) && el('div', {}, ...notes.map(c => el('p', { dir: 'auto', textContent: (NAMES[c.createdBy] || c.createdBy) + ': ' + c.text })), box));
   view.dataset.id = i.id;
   swipe(view, i);
@@ -392,6 +423,7 @@ function tile(n, k) {
     ICONS[n.icon] || !n.icon ? icon(n.icon) : el('span', { className: 'emoji', textContent: n.icon }), el('span', { textContent: n.title }),
     news().some(i => inside(i.nodeId, n.id)) && el('span', { className: 'badge', textContent: 'New' }));
   view.dataset.id = n.id;
+  hold(view, () => catMenu(n));
   return view;
 }
 
@@ -550,7 +582,7 @@ function render() {
   } else if (page === 'trash') {
     body = ['nodes', 'ideas'].flatMap(col => data[col].filter(x => x.deletedAt).map(x => el('div', { className: 'card' },
       el('div', { textContent: x.title || x.text || x.url }),
-      el('div', { className: 'row' }, edit && el('button', { textContent: 'Restore', onclick: () => update(col, x.id, { deletedAt: null }) }), edit && el('button', { textContent: 'Delete forever', onclick: () => purge(col, x.id) }), !edit && el('small', { textContent: 'Unlock to restore or delete' })))));
+      el('div', { className: 'row' }, el('button', { textContent: 'Restore', onclick: () => update(col, x.id, { deletedAt: null }) }), el('button', { textContent: 'Delete forever', onclick: () => purge(col, x.id) })))));
     if (!body.length) body = [empty('The trash is empty.')];
   } else {
     const count = news().length;
@@ -558,14 +590,12 @@ function render() {
       !node && drawing(),
       !node && count && el('button', { className: 'gift', onclick: e => { const g = e.currentTarget; burst(g, ['#ff8a75', '#605aa6', '#ffd45c']); g.animate([{ scale: 1 }, { scale: 1.15, rotate: '4deg' }, { scale: 0, opacity: 0 }], 600).onfinish = () => location.hash = 'new'; } }, el('span', { textContent: '🎁' }), count + ' new for you'),
       node && el('p', { textContent: path(id) }),
-      edit && el('div', { className: 'row bar' },
+      !edit && el('div', { className: 'row bar' },
         el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: '⭐' }); if (v) create('nodes', { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern, parentId: id }); } }),
-        node && btn('pen', 'Edit category', async () => { const v = await ask({ title: node.title, pick: node.icon || '⭐', color: node.color || '', pattern: node.pattern || 'plain' }); if (v) update('nodes', id, { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern }); }),
-        node && btn('move', 'Move category', async () => { const to = await choose(node.parentId, id); if (to) update('nodes', id, { parentId: to, order: Date.now() }); }),
-        node && btn('trash', 'Delete category', () => { remove('nodes', id); up(); })),
+        el('small', { textContent: 'Press and hold for more' })),
       el('p'),
       sortable(el('div', { className: 'grid' }, ...byTime(data.nodes.filter(n => n.parentId === id && !n.deletedAt)).map(tile)), 'nodes'),
-      !data.nodes.some(n => n.parentId === id && !n.deletedAt) && !liveIdeas().some(i => i.nodeId === id) && empty(edit ? 'Add a category, or tap + for an idea.' : 'Nothing here yet. Tap the lock to add something.'),
+      !data.nodes.some(n => n.parentId === id && !n.deletedAt) && !liveIdeas().some(i => i.nodeId === id) && empty('Nothing here yet. Add a category or an idea.'),
       sortable(el('div', {}, ...liveIdeas().filter(i => i.nodeId === id).map(i => card(i))), 'ideas')
     ];
   }
@@ -573,7 +603,7 @@ function render() {
     page === 'trash' && btn('back', 'Back', () => location.hash = ''),
     node && btn('back', 'Back', up),
     el('h1', { textContent: title, dir: 'auto' }),
-    page !== 'chat' && btn(edit ? 'pen' : 'lock', edit ? 'Editing, tap to lock' : 'View mode, tap to edit', () => { edit = !edit; render(); $('app').querySelector('header > :last-child').classList.add('swing'); }, edit ? 'round on' : 'round'),
+    !page && el('button', { className: edit ? 'on' : 'round', ariaLabel: edit ? 'Done arranging' : 'Arrange', onclick: () => { edit = !edit; render(); } }, edit ? 'Done' : icon('arrange')),
     !node && !page && el('button', { className: 'round', ariaLabel: 'Night mode', textContent: isNight() ? '☀️' : '🌙', onclick: () => { localStorage.setItem('night', isNight() ? '0' : '1'); render(); } }),
     !node && !page && btn('trash', 'Trash', () => location.hash = 'trash')),
     ...body.filter(Boolean));
@@ -587,7 +617,7 @@ function render() {
   $('nav').replaceChildren(...[tab('home', 'Home', ''), tab('bell', 'New', 'new'),
         tab('chat', 'Chat', 'chat'), tab('search', 'Search', 'search')]);
   if (data.messages.some(m => m.createdBy !== me && m.createdAt > readAt(me)) && page !== 'chat') $('nav').querySelector('[data-hash="chat"]').append(el('i', { className: 'dot' }));
-  $('fab').hidden = !(edit && !page);
+  $('fab').hidden = !!page || edit;
   $('fab').onclick = async () => { const v = await ask(); if (v) create('ideas', { nodeId: id, ...await toIdea(v) }); };
   composer.hidden = page !== 'chat';
   if (page === 'chat') drawChat(); else { pinned.hidden = down.hidden = true; sent = 0; document.body.classList.remove('typing'); }
@@ -609,7 +639,7 @@ function enter() {
 }
 onhashchange = e => {
   if (e.oldURL.endsWith('#new')) localStorage.setItem('seen-' + me, Date.now());
-  open.clear(); render(); enter(); scrollTo(0, 0);
+  edit = false; open.clear(); render(); enter(); scrollTo(0, 0);
 };
 document.addEventListener('pointerdown', () => {
   clearTimeout(timer);
