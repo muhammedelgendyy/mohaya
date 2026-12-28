@@ -103,6 +103,7 @@ body.typing nav{display:none!important}body.typing #composer{bottom:8px}
 #down{right:18px;bottom:calc(env(safe-area-inset-bottom) + 150px);box-shadow:0 4px 14px #35304f40}
 .sheet button{margin:4px}
 main{padding-bottom:180px}.tile,.card{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.card input{-webkit-user-select:text;user-select:text}
+.sheet[open]{display:flex;flex-wrap:wrap;justify-content:center;text-align:center}.sheet>div{display:flex;flex-wrap:wrap;justify-content:center;width:100%}
 </style>
 </head>
 <body>
@@ -200,11 +201,18 @@ function mark(i, from) {
   }
   update('ideas', i.id, { doneAt: i.doneAt ? null : Date.now(), doneBy: me });
 }
+function tapAway(d) {
+  let outside = false;
+  const out = e => { const r = d.getBoundingClientRect(); return e.clientY < r.top || e.clientY > r.bottom || e.clientX < r.left || e.clientX > r.right; };
+  d.onpointerdown = e => outside = out(e);
+  d.onclick = e => { if (outside && out(e)) { d.close(); d.remove(); } };
+}
 function actions(list) {
   const d = el('dialog', { className: 'sheet' });
   const close = () => { d.close(); d.remove(); };
-  d.append(...[...list, ['Cancel', () => {}]].map(([textContent, fn]) => el('button', { textContent, onclick: () => { close(); fn(); } })));
+  d.append(...list.map(([textContent, fn]) => el('button', { textContent, onclick: () => { close(); fn(); } })));
   d.oncancel = () => d.remove();
+  tapAway(d);
   document.body.append(d);
   d.showModal();
 }
@@ -403,7 +411,6 @@ function card(i, showPath) {
   const view = el('div', { className: 'card' + (i.doneAt ? ' done' : ''), dir: 'auto' },
     showPath && el('small', { textContent: path(i.nodeId) }),
     el('div', { textContent: i.text || i.url }),
-    src && !open.has(i.id) && thumb(i),
     src && open.has(i.id) && el('iframe', { src, allow: 'autoplay; encrypted-media; fullscreen', allowFullscreen: true }),
     el('div', { className: 'row' },
       avatar(i.createdBy), el('small', { textContent: NAMES[i.createdBy] || i.createdBy, style: 'margin-right:auto' }),
@@ -504,8 +511,9 @@ function menu(m) {
       act(isPinned ? 'Unpin' : 'Pin', () => setPin(isPinned ? null : m)), act('Save as idea', () => saveIdea(m)),
       mine && act('Edit', () => compose(null, m)),
       mine && act('Delete', () => { if (confirm('Delete this message?')) { update('messages', m.id, { text: '', url: '', mentions: [], deletedAt: Date.now() }); if (isPinned) setPin(null); } }),
-      act('Cancel', () => {})].filter(Boolean)));
+      ].filter(Boolean)));
   d.oncancel = () => d.remove();
+  tapAway(d);
   document.body.append(d);
   d.showModal();
 }
@@ -592,7 +600,7 @@ function render() {
       node && el('p', { textContent: path(id) }),
       !edit && el('div', { className: 'row bar' },
         el('button', { textContent: '+ Category', onclick: async () => { const v = await ask({ pick: '⭐' }); if (v) create('nodes', { title: v.title, icon: v.icon, color: v.color, pattern: v.pattern, parentId: id }); } }),
-        el('small', { textContent: 'Press and hold for more' })),
+        ),
       el('p'),
       sortable(el('div', { className: 'grid' }, ...byTime(data.nodes.filter(n => n.parentId === id && !n.deletedAt)).map(tile)), 'nodes'),
       !data.nodes.some(n => n.parentId === id && !n.deletedAt) && !liveIdeas().some(i => i.nodeId === id) && empty('Nothing here yet. Add a category or an idea.'),
